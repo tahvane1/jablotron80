@@ -51,7 +51,9 @@ if __name__ == "__main__":
         CABLE_MODEL_JA82T,
         CABLE_MODEL_JA80T,
     )
+    import hid_identity
 else:
+    from . import hid_identity
     from .const import (
         CONFIGURATION_SERIAL_PORT,
         CONFIGURATION_NUMBER_OF_WIRED_DEVICES,
@@ -976,7 +978,25 @@ class JablotronConnectionHID(JablotronConnection):
         # retrying instead of the packet loop dying. On failure we leave
         # _connection as None (is_connected() stays False) and return.
         try:
-            self._connection = await loop.run_in_executor(None, open, self._device, "w+b", 0)
+            # Resolve the node by the cable's USB ID on every (re)connect, since hidraw
+            # numbering can change across restarts. self._device is left alone: it is
+            # the configured path and the integration's identity (serial_port).
+            node, found = await loop.run_in_executor(None, hid_identity.resolve_ja82t_node, self._device)
+            if found is None:
+                LOGGER.info(
+                    f"Cannot identify the JA-82T by USB ID (no {hid_identity.SYSFS_HIDRAW_ROOT}); "
+                    f"opening the configured {self._device}"
+                )
+            if node is None:
+                LOGGER.warning(
+                    f"JA-82T (USB 16d6:0007) not found unambiguously (found: {found or 'none'}); "
+                    f"not opening {self._device}"
+                )
+                self._connection = None
+                return
+            if node != self._device:
+                LOGGER.warning(f"JA-82T found at {node}, configured is {self._device}; using {node}")
+            self._connection = await loop.run_in_executor(None, open, node, "w+b", 0)
 
             LOGGER.debug("Sending startup message")
             await asyncio.to_thread(self._connection.write, b"\x00\x00\x01\x01")
