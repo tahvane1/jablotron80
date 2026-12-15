@@ -6,8 +6,10 @@ a different ``/dev/hidrawN`` than the configured one - and the configured node
 can then belong to another HID device, such as a VM's virtual QEMU tablet.
 
 These tests drive the production ``JablotronConnectionHID.connect`` (and the
-central unit built on it) against a fake ``/sys/class/hidraw`` tree. Only the
-``open`` of the device node is replaced, to record which node would be opened.
+central unit built on it) against a fake ``/sys/class/hidraw`` tree. The ``open``
+of the device node is replaced, to record which node would be opened, and so is
+the lookup of the device number behind a path, since character devices cannot
+be created without root.
 
 They are written to run against unpatched 0.51 as well. There the renumbering
 cases fail, because 0.51 opens the configured path verbatim - which is the
@@ -44,15 +46,21 @@ class HidEnv:
         self.root = root
         self.opened = []
         self.handles = {}
+        self.devices = {}
 
     def layout(self, **nodes):
-        """Replace the tree, e.g. ``layout(hidraw0=JA82T_UEVENT, hidraw1=...)``."""
+        """Replace the tree, e.g. ``layout(hidraw0=JA82T_UEVENT, hidraw1=...)``.
+        Every hidrawN gets device number 243:N and a node /dev/hidrawN."""
         for child in self.root.iterdir():
             shutil.rmtree(child)
+        self.devices.clear()
         for name, uevent in nodes.items():
             device = self.root / name / "device"
             device.mkdir(parents=True)
             (device / "uevent").write_text(uevent)
+            number = (243, int(name[len("hidraw") :]))
+            (self.root / name / "dev").write_text("%d:%d\n" % number)
+            self.devices[f"/dev/{name}"] = number
 
     def open(self, path, *args, **kwargs):
         self.opened.append(path)
@@ -74,6 +82,8 @@ def hid_env(tmp_path, monkeypatch):
     if hid_identity is not None:
         monkeypatch.setattr(hid_identity, "SYSFS_HIDRAW_ROOT", str(root))
         monkeypatch.setattr(hid_identity, "DEV_ROOT", "/dev")
+        # raising=False: earlier revisions of the resolver had no such lookup.
+        monkeypatch.setattr(hid_identity, "node_device_number", env.devices.get, raising=False)
     monkeypatch.setattr(jablotron, "open", env.open, raising=False)
     return env
 
@@ -128,6 +138,21 @@ def test_without_sysfs_the_configured_node_is_opened(event_loop_for_setters, hid
         hid_identity = None
     if hid_identity is not None:
         monkeypatch.setattr(hid_identity, "SYSFS_HIDRAW_ROOT", str(hid_env.root / "does-not-exist"))
+    conn = _hid_connection()
+
+    event_loop_for_setters.run_until_complete(conn.connect())
+
+    assert hid_env.opened == [CONFIGURED]
+    assert conn.is_connected()
+
+
+def test_container_mapping_under_another_name_is_opened(event_loop_for_setters, hid_env):
+    """Docker ``--device /dev/hidraw3:/dev/hidraw1``: sysfs shows the host's
+    hidraw3, the container has the cable only as the configured /dev/hidraw1.
+    That node is opened; the host's name does not exist in the container."""
+    hid_env.layout(hidraw3=JA82T_UEVENT)
+    del hid_env.devices["/dev/hidraw3"]
+    hid_env.devices[CONFIGURED] = (243, 3)
     conn = _hid_connection()
 
     event_loop_for_setters.run_until_complete(conn.connect())

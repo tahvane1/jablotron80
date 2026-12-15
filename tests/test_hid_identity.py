@@ -1,11 +1,16 @@
 """Unit tests for resolving the JA-82T HID node by USB ID (hid_identity.py).
 
 The resolver reads ``/sys/class/hidraw/hidrawN/device/uevent`` and matches the
-``HID_ID=<bus>:<vendor>:<product>`` line against USB 16d6:0007. These tests feed
-it a fake tree, including malformed and foreign entries, because sysfs content is
-input the integration does not control.
+``HID_ID=<bus>:<vendor>:<product>`` line against USB 16d6:0007, then matches
+paths to cables by device number (``/sys/class/hidraw/hidrawN/dev`` against the
+node's st_rdev). These tests feed it a fake tree, including malformed and
+foreign entries, because sysfs content is input the integration does not
+control. Character devices cannot be created without root, so the device number
+behind a path comes from a table here; ``node_device_number`` itself is tested
+against real files and, on Linux, a real character device.
 """
 
+import os
 import shutil
 import threading
 from unittest.mock import Mock
@@ -18,74 +23,152 @@ from custom_components.jablotron80.const import CABLE_MODEL_JA82T
 
 JA82T = "DRIVER=hid-generic\nHID_ID=0003:000016D6:00000007\nHID_NAME=JA-82T\n"
 QEMU_TABLET = "DRIVER=hid-generic\nHID_ID=0003:00000627:00000001\nHID_NAME=QEMU QEMU USB Tablet\n"
+HIDRAW_MAJOR = 243
+
+
+class FakeHost:
+    """A fake /sys/class/hidraw tree plus the device number behind each path."""
+
+    def __init__(self, root, monkeypatch):
+        self.root = root
+        self.devices = {}
+        monkeypatch.setattr(
+            hid_identity, "node_device_number", lambda path: self.devices.get(path), raising=False
+        )
+
+    @staticmethod
+    def number(name):
+        return HIDRAW_MAJOR, int(name[len("hidraw") :])
+
+    def __call__(self, **nodes):
+        """Replace the tree. Every hidrawN gets dev 243:N and a node /dev/hidrawN."""
+        for child in self.root.iterdir():
+            shutil.rmtree(child)
+        self.devices.clear()
+        for name, uevent in nodes.items():
+            device = self.root / name / "device"
+            device.mkdir(parents=True)
+            (device / "uevent").write_text(uevent, encoding="latin-1", newline="")
+            if name.startswith("hidraw"):
+                (self.root / name / "dev").write_text("%d:%d\n" % self.number(name))
+                self.devices[f"/dev/{name}"] = self.number(name)
+
+    def alias(self, path, name):
+        """``path`` is the device of sysfs entry ``name``: a symlink, or a node a
+        container got under another name."""
+        self.devices[path] = self.number(name)
+
+    def hide(self, name):
+        """No node of that name here, as in a container that maps only some."""
+        del self.devices[f"/dev/{name}"]
 
 
 @pytest.fixture
-def sysfs(tmp_path, monkeypatch):
+def host(tmp_path, monkeypatch):
     root = tmp_path / "class_hidraw"
     root.mkdir()
     monkeypatch.setattr(hid_identity, "SYSFS_HIDRAW_ROOT", str(root))
     monkeypatch.setattr(hid_identity, "DEV_ROOT", "/dev")
-
-    def layout(**nodes):
-        for child in root.iterdir():
-            shutil.rmtree(child)
-        for name, uevent in nodes.items():
-            device = root / name / "device"
-            device.mkdir(parents=True)
-            (device / "uevent").write_text(uevent, encoding="latin-1", newline="")
-
-    layout.root = root
-    return layout
+    return FakeHost(root, monkeypatch)
 
 
-def test_matches_usb_id_not_number(sysfs):
-    sysfs(hidraw0=JA82T, hidraw1=QEMU_TABLET)
-    assert hid_identity.find_ja82t_nodes() == ["/dev/hidraw0"]
+def _found_names():
+    return [node for node, _ in hid_identity.find_ja82t_nodes()]
+
+
+def test_matches_usb_id_not_number(host):
+    host(hidraw0=JA82T, hidraw1=QEMU_TABLET)
+    assert hid_identity.find_ja82t_nodes() == [("/dev/hidraw0", (HIDRAW_MAJOR, 0))]
     assert hid_identity.resolve_ja82t_node("/dev/hidraw1") == ("/dev/hidraw0", ["/dev/hidraw0"])
 
 
-def test_configured_node_wins_when_it_is_the_cable(sysfs):
-    sysfs(hidraw0=QEMU_TABLET, hidraw1=JA82T)
+def test_configured_node_wins_when_it_is_the_cable(host):
+    host(hidraw0=QEMU_TABLET, hidraw1=JA82T)
     assert hid_identity.resolve_ja82t_node("/dev/hidraw1") == ("/dev/hidraw1", ["/dev/hidraw1"])
 
 
-def test_qemu_tablet_is_never_chosen(sysfs):
-    sysfs(hidraw1=QEMU_TABLET)
+def test_qemu_tablet_is_never_chosen(host):
+    host(hidraw1=QEMU_TABLET)
     assert hid_identity.resolve_ja82t_node("/dev/hidraw1") == (None, [])
 
 
-def test_no_hidraw_devices(sysfs):
+def test_no_hidraw_devices(host):
     """The class directory is readable but empty: nothing to open."""
-    sysfs()
+    host()
     assert hid_identity.find_ja82t_nodes() == []
     assert hid_identity.resolve_ja82t_node("/dev/hidraw1") == (None, [])
 
 
-def test_unreadable_sysfs_keeps_the_configured_path(sysfs, monkeypatch):
+def test_unreadable_sysfs_keeps_the_configured_path(host, monkeypatch):
     """Without a readable class directory nothing can be identified, which is
     different from "read, and no cable": the configured path is used as before."""
-    monkeypatch.setattr(hid_identity, "SYSFS_HIDRAW_ROOT", str(sysfs.root / "does-not-exist"))
+    monkeypatch.setattr(hid_identity, "SYSFS_HIDRAW_ROOT", str(host.root / "does-not-exist"))
     assert hid_identity.find_ja82t_nodes() is None
     assert hid_identity.resolve_ja82t_node("/dev/hidraw1") == ("/dev/hidraw1", None)
 
 
-def test_two_cables_configured_one_among_them(sysfs):
-    sysfs(hidraw0=JA82T, hidraw1=JA82T)
-    node, found = hid_identity.resolve_ja82t_node("/dev/hidraw1")
-    assert node == "/dev/hidraw1"
-    assert found == ["/dev/hidraw0", "/dev/hidraw1"]
+def test_two_cables_configured_one_among_them(host):
+    host(hidraw0=JA82T, hidraw1=JA82T)
+    assert hid_identity.resolve_ja82t_node("/dev/hidraw1") == (
+        "/dev/hidraw1",
+        ["/dev/hidraw0", "/dev/hidraw1"],
+    )
 
 
-def test_two_cables_configured_neither_is_ambiguous(sysfs):
-    sysfs(hidraw0=JA82T, hidraw2=JA82T, hidraw1=QEMU_TABLET)
+def test_two_cables_configured_neither_is_ambiguous(host):
+    host(hidraw0=JA82T, hidraw2=JA82T, hidraw1=QEMU_TABLET)
     assert hid_identity.resolve_ja82t_node("/dev/hidraw1") == (None, ["/dev/hidraw0", "/dev/hidraw2"])
 
 
-def test_configured_path_that_is_not_a_hidraw_node(sysfs):
-    """A configured udev symlink is never a sysfs node name; one cable still resolves."""
-    sysfs(hidraw3=JA82T)
-    assert hid_identity.resolve_ja82t_node("/dev/jablotron") == ("/dev/hidraw3", ["/dev/hidraw3"])
+def test_symlink_to_the_cable_is_kept(host):
+    """A udev symlink that points at the cable is the cable: it is opened as
+    configured, not swapped for the kernel name."""
+    host(hidraw3=JA82T)
+    host.alias("/dev/jablotron", "hidraw3")
+    assert hid_identity.resolve_ja82t_node("/dev/jablotron") == ("/dev/jablotron", ["/dev/hidraw3"])
+
+
+def test_container_mapping_under_another_name_is_kept(host):
+    """Docker ``--device /dev/hidraw3:/dev/hidraw0``: sysfs shows the host's
+    hidraw3, the container has only /dev/hidraw0. Following the kernel name
+    would open a node that does not exist here."""
+    host(hidraw3=JA82T)
+    host.hide("hidraw3")
+    host.alias("/dev/hidraw0", "hidraw3")
+    assert hid_identity.resolve_ja82t_node("/dev/hidraw0") == ("/dev/hidraw0", ["/dev/hidraw3"])
+
+
+def test_container_mapping_gone_stale_is_not_opened(host):
+    """The host renumbered: the container's /dev/hidraw0 is now the host's
+    tablet, and the cable's node is not mapped in. Nothing here is the cable."""
+    host(hidraw2=JA82T, hidraw3=QEMU_TABLET)
+    host.hide("hidraw2")
+    host.hide("hidraw3")
+    host.alias("/dev/hidraw0", "hidraw3")
+    assert hid_identity.resolve_ja82t_node("/dev/hidraw0") == (None, ["/dev/hidraw2"])
+
+
+def test_node_with_the_cables_name_but_another_device_is_not_trusted(host):
+    host(hidraw0=JA82T, hidraw1=QEMU_TABLET)
+    host.devices["/dev/hidraw0"] = (HIDRAW_MAJOR, 9)
+    assert hid_identity.resolve_ja82t_node("/dev/hidraw1") == (None, ["/dev/hidraw0"])
+
+
+@pytest.mark.parametrize(
+    "dev",
+    [None, "", "243", "243:", ":0", "a:b", "243:0:1", "-1:0", "243:0x1", "243:1e3", "243 0", "243:0\x00"],
+)
+def test_unreadable_cable_device_number_keeps_the_configured_path(host, dev):
+    """A cable whose device number cannot be read cannot be matched to any path,
+    so nothing can be verified: the configured path is used as before."""
+    host(hidraw1=JA82T)
+    dev_file = host.root / "hidraw1" / "dev"
+    if dev is None:
+        dev_file.unlink()
+    else:
+        dev_file.write_text(dev, encoding="latin-1", newline="")
+    assert hid_identity.find_ja82t_nodes() == [("/dev/hidraw1", None)]
+    assert hid_identity.resolve_ja82t_node("/dev/hidraw7") == ("/dev/hidraw7", ["/dev/hidraw1"])
 
 
 @pytest.mark.parametrize(
@@ -97,9 +180,9 @@ def test_configured_path_that_is_not_a_hidraw_node(sysfs):
         "HID_NAME=JA-82T\nHID_ID=0003:000016D6:00000007",  # no trailing newline, not first line
     ],
 )
-def test_tolerated_spellings(sysfs, uevent):
-    sysfs(hidraw0=uevent)
-    assert hid_identity.find_ja82t_nodes() == ["/dev/hidraw0"]
+def test_tolerated_spellings(host, uevent):
+    host(hidraw0=uevent)
+    assert _found_names() == ["/dev/hidraw0"]
 
 
 @pytest.mark.parametrize(
@@ -124,34 +207,54 @@ def test_tolerated_spellings(sysfs, uevent):
         "HID_ID=0003:000016D6:00000007\x00\n",  # trailing NUL
     ],
 )
-def test_foreign_or_malformed_uevent_is_ignored(sysfs, uevent):
+def test_foreign_or_malformed_uevent_is_ignored(host, uevent):
     """Nothing about such an entry identifies the cable; it must not match, and
     it must not stop the real cable from being found."""
-    sysfs(hidraw0=uevent, hidraw5=JA82T)
-    assert hid_identity.find_ja82t_nodes() == ["/dev/hidraw5"]
+    host(hidraw0=uevent, hidraw5=JA82T)
+    assert _found_names() == ["/dev/hidraw5"]
 
 
-def test_unreadable_uevent_is_ignored(sysfs):
-    sysfs(hidraw5=JA82T)
-    (sysfs.root / "hidraw0" / "device" / "uevent").mkdir(parents=True)  # a directory: open() fails
-    assert hid_identity.find_ja82t_nodes() == ["/dev/hidraw5"]
+def test_unreadable_uevent_is_ignored(host):
+    host(hidraw5=JA82T)
+    (host.root / "hidraw0" / "device" / "uevent").mkdir(parents=True)  # a directory: open() fails
+    assert _found_names() == ["/dev/hidraw5"]
 
 
-def test_entry_without_device_link_is_ignored(sysfs):
-    sysfs(hidraw5=JA82T)
-    (sysfs.root / "hidraw0").mkdir()
-    assert hid_identity.find_ja82t_nodes() == ["/dev/hidraw5"]
+def test_entry_without_device_link_is_ignored(host):
+    host(hidraw5=JA82T)
+    (host.root / "hidraw0").mkdir()
+    assert _found_names() == ["/dev/hidraw5"]
 
 
-def test_non_hidraw_entries_are_ignored(sysfs):
-    sysfs(hidraw5=JA82T, input7=JA82T)
-    assert hid_identity.find_ja82t_nodes() == ["/dev/hidraw5"]
+def test_non_hidraw_entries_are_ignored(host):
+    host(hidraw5=JA82T, input7=JA82T)
+    assert _found_names() == ["/dev/hidraw5"]
 
 
-def test_resolution_runs_off_the_event_loop(event_loop_for_setters, sysfs, monkeypatch):
+def test_node_device_number_rejects_what_is_not_a_character_device(tmp_path):
+    regular = tmp_path / "regular"
+    regular.write_text("x")
+    assert hid_identity.node_device_number(str(regular)) is None
+    assert hid_identity.node_device_number(str(tmp_path)) is None  # a directory
+    assert hid_identity.node_device_number(str(tmp_path / "missing")) is None
+    assert hid_identity.node_device_number("/dev/hidraw0\x00") is None  # os.stat raises ValueError
+
+
+@pytest.mark.skipif(os.name != "posix" or not os.path.exists("/dev/null"), reason="needs a POSIX /dev/null")
+def test_node_device_number_reads_a_real_character_device(tmp_path):
+    """/dev/null is a character device everywhere on Linux; a symlink to it
+    resolves to the same number, which is what makes a udev symlink match."""
+    number = hid_identity.node_device_number("/dev/null")
+    assert number == (os.major(os.stat("/dev/null").st_rdev), os.minor(os.stat("/dev/null").st_rdev))
+    link = tmp_path / "null-link"
+    link.symlink_to("/dev/null")
+    assert hid_identity.node_device_number(str(link)) == number
+
+
+def test_resolution_runs_off_the_event_loop(event_loop_for_setters, host, monkeypatch):
     """Reading sysfs is blocking file I/O. Home Assistant flags that on its event
     loop, so connect() must hand it to an executor thread."""
-    sysfs(hidraw1=JA82T)
+    host(hidraw1=JA82T)
     threads = []
     real = hid_identity.resolve_ja82t_node
 

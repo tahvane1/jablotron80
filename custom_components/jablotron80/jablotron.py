@@ -989,7 +989,7 @@ class JablotronConnectionHID(JablotronConnection):
                 )
             if node is None:
                 LOGGER.warning(
-                    f"JA-82T (USB 16d6:0007) not found unambiguously (found: {found or 'none'}); "
+                    f"No single JA-82T (USB 16d6:0007) node usable here (in sysfs: {found or 'none'}); "
                     f"not opening {self._device}"
                 )
                 self._connection = None
