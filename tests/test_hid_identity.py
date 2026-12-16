@@ -10,6 +10,7 @@ behind a path comes from a table here; ``node_device_number`` itself is tested
 against real files and, on Linux, a real character device.
 """
 
+import errno
 import os
 import shutil
 import threading
@@ -167,8 +168,7 @@ def test_unreadable_cable_device_number_keeps_the_configured_path(host, dev):
         dev_file.unlink()
     else:
         dev_file.write_text(dev, encoding="latin-1", newline="")
-    assert hid_identity.find_ja82t_nodes() == [("/dev/hidraw1", None)]
-    assert hid_identity.resolve_ja82t_node("/dev/hidraw7") == ("/dev/hidraw7", ["/dev/hidraw1"])
+    assert hid_identity.resolve_ja82t_node("/dev/hidraw7") == ("/dev/hidraw7", None)
 
 
 @pytest.mark.parametrize(
@@ -214,16 +214,73 @@ def test_foreign_or_malformed_uevent_is_ignored(host, uevent):
     assert _found_names() == ["/dev/hidraw5"]
 
 
-def test_unreadable_uevent_is_ignored(host):
-    host(hidraw5=JA82T)
-    (host.root / "hidraw0" / "device" / "uevent").mkdir(parents=True)  # a directory: open() fails
-    assert _found_names() == ["/dev/hidraw5"]
+def _uevent_is_a_directory(entry):
+    """open() fails with something other than "not found", on every platform."""
+    (entry / "device" / "uevent").unlink()
+    (entry / "device" / "uevent").mkdir()
 
 
-def test_entry_without_device_link_is_ignored(host):
-    host(hidraw5=JA82T)
-    (host.root / "hidraw0").mkdir()
-    assert _found_names() == ["/dev/hidraw5"]
+def _device_is_masked(entry):
+    """As in a container that hides /sys/devices: the entry is listed, but what
+    it links to is not there, so open() reports "not found"."""
+    shutil.rmtree(entry / "device")
+
+
+@pytest.mark.parametrize("lock", [_uevent_is_a_directory, _device_is_masked])
+@pytest.mark.parametrize("locked", [["hidraw0", "hidraw1"], ["hidraw0"], ["hidraw1"]])
+def test_listed_but_unreadable_entry_keeps_the_configured_path(host, lock, locked):
+    """A device that is listed but cannot be read may or may not be the cable, so
+    nothing can be ruled out: the configured path is used as before."""
+    host(hidraw0=QEMU_TABLET, hidraw1=JA82T)
+    for name in locked:
+        lock(host.root / name)
+    assert hid_identity.find_ja82t_nodes() is None
+    assert hid_identity.resolve_ja82t_node("/dev/hidraw1") == ("/dev/hidraw1", None)
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0, reason="needs POSIX permissions and a user they apply to"
+)
+@pytest.mark.parametrize(
+    "target, mode",
+    [
+        ("hidraw1/device/uevent", 0o000),
+        ("hidraw1/device", 0o000),
+        ("hidraw1/dev", 0o000),
+        (".", 0o444),  # entries can be listed, but nothing below can be reached
+    ],
+)
+def test_denied_permission_keeps_the_configured_path(host, target, mode):
+    """The same with real permissions instead of a stand-in."""
+    host(hidraw0=QEMU_TABLET, hidraw1=JA82T)
+    path = host.root / target
+    before = path.stat().st_mode
+    path.chmod(mode)
+    try:
+        assert sorted(os.listdir(host.root)) == ["hidraw0", "hidraw1"]
+        assert hid_identity.resolve_ja82t_node("/dev/hidraw1") == ("/dev/hidraw1", None)
+    finally:
+        path.chmod(before)
+
+
+@pytest.mark.parametrize("last_read", ["uevent", "dev"])
+@pytest.mark.parametrize("error", [errno.ENOENT, errno.ENODEV])
+def test_cable_unplugged_during_the_scan_does_not_open_the_tablet(host, monkeypatch, last_read, error):
+    """The cable goes away after the directory was listed. That is not "cannot be
+    read" but "not there": the configured node is the tablet and stays closed."""
+    host(hidraw0=JA82T, hidraw1=QEMU_TABLET)
+    unplugged = []
+
+    def open_while_unplugging(path, *args, **kwargs):
+        if os.path.basename(path) == last_read and "hidraw0" in path:
+            shutil.rmtree(host.root / "hidraw0")
+            unplugged.append(path)
+            raise OSError(error, os.strerror(error), path)
+        return open(path, *args, **kwargs)
+
+    monkeypatch.setattr(hid_identity, "open", open_while_unplugging, raising=False)
+    assert hid_identity.resolve_ja82t_node("/dev/hidraw1") == (None, [])
+    assert len(unplugged) == 1  # it really happened during the scan
 
 
 def test_non_hidraw_entries_are_ignored(host):

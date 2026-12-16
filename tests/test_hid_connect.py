@@ -146,6 +146,20 @@ def test_without_sysfs_the_configured_node_is_opened(event_loop_for_setters, hid
     assert conn.is_connected()
 
 
+def test_with_unreadable_sysfs_entries_the_configured_node_is_opened(event_loop_for_setters, hid_env):
+    """A sandbox that lists /sys/class/hidraw but hides the devices behind it:
+    nothing can be identified, and the configured node is opened as before."""
+    hid_env.layout(hidraw0=QEMU_TABLET_UEVENT, hidraw1=JA82T_UEVENT)
+    for name in ("hidraw0", "hidraw1"):
+        shutil.rmtree(hid_env.root / name / "device")
+    conn = _hid_connection()
+
+    event_loop_for_setters.run_until_complete(conn.connect())
+
+    assert hid_env.opened == [CONFIGURED]
+    assert conn.is_connected()
+
+
 def test_container_mapping_under_another_name_is_opened(event_loop_for_setters, hid_env):
     """Docker ``--device /dev/hidraw3:/dev/hidraw1``: sysfs shows the host's
     hidraw3, the container has the cable only as the configured /dev/hidraw1.
@@ -198,4 +212,4 @@ def test_identity_stays_on_configured_path(event_loop_for_setters, hid_env):
     device = unit.get_device(6)
     entity = JablotronEntity(unit, device)
     assert entity.unique_id == f"{DOMAIN}.{CONFIGURED}.{device.id_part}.{device._id}"
-    assert entity.device_info["via_device"] == (DOMAIN, CONFIGURED)
+    assert JablotronEntity(unit, None).device_info["identifiers"] == {(DOMAIN, CONFIGURED)}

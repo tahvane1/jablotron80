@@ -984,7 +984,7 @@ class JablotronConnectionHID(JablotronConnection):
             node, found = await loop.run_in_executor(None, hid_identity.resolve_ja82t_node, self._device)
             if found is None:
                 LOGGER.info(
-                    f"Cannot identify the JA-82T by USB ID (no {hid_identity.SYSFS_HIDRAW_ROOT}); "
+                    f"Cannot identify the JA-82T by USB ID ({hid_identity.SYSFS_HIDRAW_ROOT} not readable); "
                     f"opening the configured {self._device}"
                 )
             if node is None:

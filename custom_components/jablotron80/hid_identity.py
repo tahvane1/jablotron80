@@ -37,29 +37,25 @@ DeviceNumber = Tuple[int, int]
 
 
 def _hid_id(uevent_path: str) -> Optional[Tuple[int, int, int]]:
-    """(bus, vendor, product) from a hidraw device's uevent file, or None."""
-    try:
-        with open(uevent_path, encoding="ascii", errors="replace") as uevent:
-            for line in uevent:
-                key, _, value = line.strip().partition("=")
-                if key == "HID_ID":
-                    match = _HID_ID_VALUE.fullmatch(value)
-                    if match is None:
-                        return None
-                    bus, vendor, product = match.groups()
-                    return int(bus, 16), int(vendor, 16), int(product, 16)
-    except OSError:
-        return None
+    """(bus, vendor, product) from a hidraw device's uevent file, or None if it
+    holds no valid ID. Raises OSError when the file cannot be read."""
+    with open(uevent_path, encoding="ascii", errors="replace") as uevent:
+        for line in uevent:
+            key, _, value = line.strip().partition("=")
+            if key == "HID_ID":
+                match = _HID_ID_VALUE.fullmatch(value)
+                if match is None:
+                    return None
+                bus, vendor, product = match.groups()
+                return int(bus, 16), int(vendor, 16), int(product, 16)
     return None
 
 
 def _sysfs_device_number(dev_path: str) -> Optional[DeviceNumber]:
-    """(major, minor) from a sysfs ``dev`` file, or None."""
-    try:
-        with open(dev_path, encoding="ascii", errors="replace") as dev:
-            match = _DEV_VALUE.fullmatch(dev.read().strip())
-    except OSError:
-        return None
+    """(major, minor) from a sysfs ``dev`` file, or None if it holds no valid
+    number. Raises OSError when the file cannot be read."""
+    with open(dev_path, encoding="ascii", errors="replace") as dev:
+        match = _DEV_VALUE.fullmatch(dev.read().strip())
     if match is None:
         return None
     return int(match.group(1)), int(match.group(2))
@@ -81,28 +77,43 @@ def node_device_number(path: str) -> Optional[DeviceNumber]:
     return os.major(info.st_rdev), os.minor(info.st_rdev)
 
 
-def find_ja82t_nodes() -> Optional[List[Tuple[str, Optional[DeviceNumber]]]]:
+def find_ja82t_nodes() -> Optional[List[Tuple[str, DeviceNumber]]]:
     """Every hidraw node whose device reports the JA-82T's USB ID, with its
-    device number from sysfs (None if that cannot be read).
+    device number from sysfs.
 
-    None when the hidraw class directory cannot be read at all, so nothing can be
-    identified - distinct from an empty list, where it was read and holds no cable.
+    None when sysfs cannot be read completely: the hidraw class directory, a
+    listed device's ID, or a cable's device number. Any device could then be the
+    cable - distinct from an empty list, where all was read and none is.
     """
+    wanted = (_BUS_USB, JA82T_USB_VENDOR_ID, JA82T_USB_PRODUCT_ID)
+    cables = []
+    unreadable = set()
     try:
-        names = os.listdir(SYSFS_HIDRAW_ROOT)
+        for name in sorted(os.listdir(SYSFS_HIDRAW_ROOT)):
+            if not name.startswith("hidraw"):
+                continue
+            try:
+                if _hid_id(os.path.join(SYSFS_HIDRAW_ROOT, name, "device", "uevent")) != wanted:
+                    continue
+                number = _sysfs_device_number(os.path.join(SYSFS_HIDRAW_ROOT, name, "dev"))
+            except OSError:
+                number = None
+            if number is None:
+                unreadable.add(name)
+            else:
+                cables.append((f"{DEV_ROOT}/{name}", number))
+        # The error code does not tell a device unplugged during the scan from one
+        # that is hidden here (both can be "not found"); still being listed does.
+        if unreadable and unreadable.intersection(os.listdir(SYSFS_HIDRAW_ROOT)):
+            return None
     except OSError:
         return None
-    wanted = (_BUS_USB, JA82T_USB_VENDOR_ID, JA82T_USB_PRODUCT_ID)
-    return [
-        (f"{DEV_ROOT}/{name}", _sysfs_device_number(os.path.join(SYSFS_HIDRAW_ROOT, name, "dev")))
-        for name in sorted(names)
-        if name.startswith("hidraw")
-        and _hid_id(os.path.join(SYSFS_HIDRAW_ROOT, name, "device", "uevent")) == wanted
-    ]
+    return cables
 
 
 def resolve_ja82t_node(configured: str) -> Tuple[Optional[str], Optional[List[str]]]:
-    """The path to open for the configured path, plus every JA-82T node in sysfs.
+    """The path to open for the configured path, plus every JA-82T node in sysfs
+    (None if sysfs cannot be read completely).
 
     The configured path wins whenever its device is a JA-82T - by its own name,
     through a symlink, or mapped under another name into a container - so a
@@ -111,18 +122,14 @@ def resolve_ja82t_node(configured: str) -> Tuple[Optional[str], Optional[List[st
     or several there is no safe choice, and None is returned rather than opening
     some other HID device.
 
-    Where nothing can be verified, the configured path is used unchanged, as
-    before this resolver existed: the hidraw class directory cannot be read, or
-    a cable's device number cannot.
+    Where sysfs cannot be read completely, nothing can be ruled out, and the
+    configured path is used unchanged, as before this resolver existed.
     """
     cables = find_ja82t_nodes()
     if cables is None:
         return configured, None
     found = [node for node, _ in cables]
-    numbers = [number for _, number in cables]
-    if None in numbers:
-        return configured, found
-    if node_device_number(configured) in numbers:
+    if node_device_number(configured) in [number for _, number in cables]:
         return configured, found
     present = [node for node, number in cables if node_device_number(node) == number]
     if len(present) == 1:
