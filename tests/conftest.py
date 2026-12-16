@@ -219,3 +219,21 @@ def event_loop_for_setters():
             pass
         loop.close()
         asyncio.set_event_loop(None)
+
+
+# ---------------------------------------------------------------------------
+# 4. Keep tests off the machine's own /sys and /dev.
+# ---------------------------------------------------------------------------
+# A JA-82T connection resolves its node from /sys/class/hidraw. Without this, a
+# test that opens a HID connection would see the test machine's own devices, and
+# its result would depend on that machine. A path that does not exist gives the
+# behaviour of a host without sysfs: the configured path is opened as given.
+# Tests that exercise the resolver point it at their own fake tree.
+@pytest.fixture(autouse=True)
+def _no_host_sysfs(tmp_path, monkeypatch):
+    try:
+        from custom_components.jablotron80 import hid_identity
+    except ImportError:
+        return
+    monkeypatch.setattr(hid_identity, "SYSFS_HIDRAW_ROOT", str(tmp_path / "no-sysfs"))
+    monkeypatch.setattr(hid_identity, "DEV_ROOT", str(tmp_path / "no-dev"))
