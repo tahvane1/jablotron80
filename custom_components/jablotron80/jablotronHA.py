@@ -51,7 +51,7 @@ class JablotronEntity(Entity):
         info = {
             "identifiers": {(DOMAIN, self._object.device_id)},
             "name": name,
-            "via_device": (DOMAIN, self._cu.serial_port),
+            # no "via_device": it pointed at a device that is never registered, which HA 2026.12 rejects
         }
         if hasattr(self._object, "model") and not self._object.model is None:
             info["model"] = self._object.model
