@@ -3037,19 +3037,19 @@ class JA80CentralUnit(object):
                 s += f"{code}\n"
         return s
 
-    async def send_return_mode_command(self) -> None:
+    async def send_return_mode_command(self) -> JablotronCommand:
         # if self.system_status in self.STATUS_ELEVATED:
-        await self._connection.add_command(
-            JablotronCommand(
-                name="Esc / back",
-                code=b"\x8e",
-                accepted_prefix=b"\xa1\xff",
-                # Carries no access code, so re-sending cannot trip the panel's
-                # wrong-code tamper alarm - keep the generous budget. read_settings()
-                # relies on this to leave elevated mode again.
-                max_retries=10,
-            )
+        command = JablotronCommand(
+            name="Esc / back",
+            code=b"\x8e",
+            accepted_prefix=b"\xa1\xff",
+            # Carries no access code, so re-sending cannot trip the panel's
+            # wrong-code tamper alarm - keep the generous budget. read_settings()
+            # relies on this to leave elevated mode again.
+            max_retries=10,
         )
+        await self._connection.add_command(command)
+        return command
 
     async def send_settings_command(self) -> None:
         # if self.system_status in self.STATUS_ELEVATED:
@@ -3109,7 +3109,15 @@ class JA80CentralUnit(object):
     async def read_settings(self) -> bool:
         if await self.enter_elevated_mode(self._master_code):
             result = await self.send_settings_command()
-            await self.send_return_mode_command()
+            # Wait until the panel has acknowledged Esc. The config flow shuts the
+            # connection down right after read_settings(); without waiting, the queued
+            # Esc was never sent and the panel stayed in master/maintenance mode.
+            command = await self.send_return_mode_command()
+            try:
+                if not await asyncio.wait_for(command.wait_for_confirmation(), timeout=30):
+                    LOGGER.warning("Panel did not confirm leaving maintenance mode; press # on the keypad")
+            except asyncio.TimeoutError:
+                LOGGER.warning("Timed out leaving maintenance mode; press # on the keypad")
             return result
         return False
 
