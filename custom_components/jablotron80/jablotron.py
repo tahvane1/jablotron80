@@ -869,10 +869,12 @@ class JablotronConnection:
                     accepted = False
                     confirmed = False
                     # Per-command retry budget (see JablotronCommand.max_retries).
-                    # The code-less "Details" query raises it so it still gets acked on
-                    # flaky links (#153). Everything carrying the access code keeps the
-                    # low default, so a rejected arm/disarm code is not re-sent into the
-                    # panel's "10 wrong entries in a row" tamper alarm.
+                    # The code-less "Details" query raises it: the panel answers each press
+                    # with A0 while it shows the next item of the keypad status list and with
+                    # A4 (the accepted prefix) only at the end of the list, so the budget is
+                    # the longest list one query can walk (#153). Everything carrying the
+                    # access code keeps the low default, so a rejected arm/disarm code is not
+                    # re-sent into the panel's "10 wrong entries in a row" tamper alarm.
                     retries = send_cmd.max_retries
 
                     while retries >= 0 and not (accepted and confirmed):
@@ -956,8 +958,10 @@ class JablotronConnection:
     @staticmethod
     def _no_ack_log_level(command_name: str, retries: int) -> int:
         # The repeating background "Details" detail-query is EXPECTED not to be
-        # acked on most rounds: the JA-80 panel acks roughly one keypress in six,
-        # instantly or not at all. Reconciliation runs off the rounds that DO ack
+        # "accepted" on most presses: the panel answers a press with A0 while it
+        # shows the next item of the keypad status list (open detectors, faults,
+        # active outputs) and with A4 (the accepted prefix) only when the list
+        # ends, so a query takes one press per item plus one. Reconciliation runs off the rounds that DO ack
         # and the staleness sweep covers the rest, so a failed "Details" round is
         # normal operation, not a fault - it must never reach WARN (otherwise the
         # log fills with ~2-3 false warnings per minute). For real commands
@@ -3093,7 +3097,9 @@ class JA80CentralUnit(object):
                 name="Details",
                 code=b"\x8e",
                 accepted_prefix=b"\xa4\xff",
-                # #153: a generous budget so the query still gets acked on flaky links.
+                # #153: each press shows the next status-list item (answered A0); only the
+                # press that ends the list is answered A4. 10 retries = up to 11 presses, so
+                # a list of 11 or more items is never finished in one query.
                 # Safe to raise here, and only here: unlike the arm/disarm sequences this
                 # command carries no access code, so re-sending it cannot trip the panel's
                 # wrong-code tamper alarm.
