@@ -59,9 +59,44 @@ def test_status_frames_do_not_count(event_loop_for_setters):
 
 def test_our_own_key_press_and_its_answer_do_not_count(event_loop_for_setters):
     conn = JablotronConnectionSerial("/dev/null")
-    conn._last_write_time = time.monotonic()
+    conn._note_own_keypress(0x8E)
     _feed(conn, KEY_HASH, BEEP)
     assert not conn.keypad_in_use()
+
+
+@pytest.mark.parametrize("gap", [0.5, 1.3, 1.9, 5.0])
+def test_foreign_key_is_seen_however_often_we_query(event_loop_for_setters, monkeypatch, gap):
+    # #214 measured one '?' of ours every ~1.3 s with two detectors open, so there is always a recent
+    # write of our own. Another key than the one we sent must still count as somebody typing.
+    clock = [1000.0]
+    monkeypatch.setattr(jablotron.time, "monotonic", lambda: clock[0])
+    conn = JablotronConnectionSerial("/dev/null")
+    for _ in range(5):
+        conn._note_own_keypress(0x8E)
+        _feed(conn, KEY_HASH, BEEP)
+        clock[0] += gap
+    assert not conn.keypad_in_use()
+    conn._note_own_keypress(0x8E)
+    _feed(conn, KEY_5, BEEP)
+    assert conn.keypad_in_use()
+
+
+def test_own_code_digits_do_not_count(event_loop_for_setters):
+    conn = JablotronConnectionSerial("/dev/null")
+    for key in (0x81, 0x85):
+        conn._note_own_keypress(key)
+    _feed(conn, bytearray(b"\x81\xff"), BEEP, KEY_5, BEEP)  # echoes may arrive late, after the next write
+    assert not conn.keypad_in_use()
+
+
+def test_own_key_counts_as_foreign_once_the_echo_window_is_over(event_loop_for_setters, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(jablotron.time, "monotonic", lambda: clock[0])
+    conn = JablotronConnectionSerial("/dev/null")
+    conn._note_own_keypress(0x8E)
+    clock[0] += jablotron.OWN_KEYPRESS_ECHO_SECONDS + 0.1
+    _feed(conn, KEY_HASH)
+    assert conn.keypad_in_use()
 
 
 def test_hold_off_expires(event_loop_for_setters):
@@ -127,9 +162,9 @@ class FakePort:
         pass
 
 
-def _send_through_loop(command, keypad_in_use):
+def _send_through_loop(command, keypad_in_use, replies=((A4, bytes(IDLE)),)):
     conn = JablotronConnectionSerial("/dev/null")
-    port = FakePort([[A4, bytes(IDLE)]])
+    port = FakePort(replies)
     conn._connection = port
     if keypad_in_use:
         conn._last_keypad_activity = time.monotonic()
@@ -169,3 +204,30 @@ def test_queued_automatic_query_is_sent_when_the_keypad_is_idle():
 def test_explicit_query_is_sent_even_while_a_keypad_is_in_use():
     confirmed, writes = _send_through_loop(_details(keypad_holdoff=False), keypad_in_use=True)
     assert confirmed and writes == [b"\x8e"]
+
+
+# --- somebody starts typing while a query is walking a long status list ---
+
+HASH_ECHO = bytes(KEY_HASH)
+NEXT_ITEM = (HASH_ECHO, bytes(BEEP))  # A0: the panel shows another item, the query presses '?' again
+END_OF_LIST = (HASH_ECHO, A4)
+SOMEBODY_TYPES = (HASH_ECHO, bytes(BEEP), bytes(KEY_5), bytes(BEEP))
+
+
+def test_running_automatic_query_stops_when_somebody_starts_typing(caplog):
+    replies = (NEXT_ITEM, SOMEBODY_TYPES, NEXT_ITEM, END_OF_LIST)
+    confirmed, writes = _send_through_loop(_details(keypad_holdoff=True), False, replies)
+    assert not confirmed and writes == [b"\x8e"] * 2
+    assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
+
+
+def test_running_automatic_query_is_not_stopped_by_its_own_echo():
+    replies = (NEXT_ITEM, NEXT_ITEM, END_OF_LIST)
+    confirmed, writes = _send_through_loop(_details(keypad_holdoff=True), False, replies)
+    assert confirmed and writes == [b"\x8e"] * 3
+
+
+def test_running_explicit_query_is_not_stopped_by_typing():
+    replies = (NEXT_ITEM, SOMEBODY_TYPES, END_OF_LIST)
+    confirmed, writes = _send_through_loop(_details(keypad_holdoff=False), False, replies)
+    assert confirmed and writes == [b"\x8e"] * 3
