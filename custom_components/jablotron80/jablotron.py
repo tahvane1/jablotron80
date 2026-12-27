@@ -519,6 +519,18 @@ def check_active(func):
 
 
 @dataclass
+@dataclass
+class JablotronOtherSource:
+    """Who/what acted when the source byte is neither a device nor a user code (service code, PGX, ...).
+
+    Only used as a zone's ``by``, so the zone does not keep showing the previous actor.
+    """
+
+    _id: int
+    name: str
+    is_central_unit = False
+
+
 class JablotronZone(JablotronCommon):
     _status: str = field(default="Unknown", init=False)
     _by: Union[JablotronDevice, JablotronCode] = field(default=None, init=False)
@@ -555,6 +567,8 @@ class JablotronZone(JablotronCommon):
             return f"Device {self._by._id}, {self._by.name}"
         elif isinstance(self._by, JablotronCode):
             return f"Code {self._by._id}, {self._by.name}"
+        elif isinstance(self._by, JablotronOtherSource):
+            return self._by.name
         return "Unknown instance"
 
     @property
@@ -1966,8 +1980,27 @@ class JA80CentralUnit(object):
             else:
                 zone.enabled = False
 
+    # Source bytes that are neither a device (1-50, 0x33 = control panel) nor a user code (0x40 master,
+    # 0x41-0x72 codes 1-50). Values from the panel's display texts; 0x3F is reported for actions done
+    # without a code (e.g. "Completely set without code", "Partial Set A" by key).
+    NON_DEVICE_SOURCES = {
+        0x34: "Keypad",
+        0x35: "Communicator",
+        0x36: "Signal 0/4",
+        0x37: "Signal 1/4",
+        0x38: "Signal 2/4",
+        0x39: "Signal 3/4",
+        0x3A: "Signal 4/4",
+        0x3B: "Code",
+        0x3C: "PGX",
+        0x3D: "PGY",
+        0x3F: "No code",
+        0x7E: "ARC code",
+        0x7F: "Service code",
+    }
+
     def _get_source(self, source: bytes) -> Union[JablotronDevice, JablotronCode, None]:
-        if source is None:
+        if source is None or source in JA80CentralUnit.NON_DEVICE_SOURCES:
             return None
         if source < 0x40:
             # source is device
@@ -1978,9 +2011,16 @@ class JA80CentralUnit(object):
             # TODO convert bytes to int (1-50)
             return self.get_code(source - 64)
 
+    def _get_zone_actor(self, source: bytes) -> Union[JablotronCommon, JablotronOtherSource, None]:
+        if source in JA80CentralUnit.NON_DEVICE_SOURCES:
+            return JablotronOtherSource(source, JA80CentralUnit.NON_DEVICE_SOURCES[source])
+        return self._get_source(source)
+
     def _get_source_name(self, source: bytes) -> str:
         if source is None:
             return "Unknown"
+        if source in JA80CentralUnit.NON_DEVICE_SOURCES:
+            return JA80CentralUnit.NON_DEVICE_SOURCES[source]
         source_obj = self._get_source(source)
         if source_obj is None:
             return "Unknown"
@@ -1988,7 +2028,7 @@ class JA80CentralUnit(object):
             return source_obj.name
 
     def get_device(self, id_: int) -> JablotronDevice:
-        if id_ == 51 or id == 0:
+        if id_ == 51 or id_ == 0:
             return self.central_device
         if not id_ in self._devices:
             self._devices[id_] = JablotronDevice(id_)
@@ -2007,6 +2047,8 @@ class JA80CentralUnit(object):
         return self._zones[id_]
 
     def _device_tampered(self, source: bytes) -> None:
+        if source in JA80CentralUnit.NON_DEVICE_SOURCES:
+            return
         device = self.get_device(source)
         device.tampered = True
         if source == 0x00:
@@ -2021,6 +2063,8 @@ class JA80CentralUnit(object):
                 LOGGER.info("Tampered device not configured in Home Assistant")
 
     def _device_battery_low(self, source: bytes) -> None:
+        if source in JA80CentralUnit.NON_DEVICE_SOURCES:
+            return
         device = self.get_device(source)
         device.battery_low = True
 
@@ -2039,7 +2083,7 @@ class JA80CentralUnit(object):
         for zone in self._zones.values():
             if zone is not None:
                 function = getattr(zone, function_name)
-                source = self._get_source(source_id)
+                source = self._get_zone_actor(source_id)
                 function(source)
 
     def _get_zone(self, zone_id: int) -> JablotronZone:
@@ -2049,7 +2093,7 @@ class JA80CentralUnit(object):
         zone = self._get_zone(zone_id)
         if zone is not None:
             function = getattr(zone, function_name)
-            source = self._get_source(by)
+            source = self._get_zone_actor(by)
             function(source)
 
     # devices  can be set to different zones even if system is unsplit
@@ -2069,7 +2113,8 @@ class JA80CentralUnit(object):
 
     def _clear_source(self, source_id: bytes) -> None:
         source = self._get_source(source_id)
-        source.active = False
+        if source is not None:
+            source.active = False
 
     def _clear_tampers(self) -> None:
         for device in self.devices:
@@ -2088,6 +2133,9 @@ class JA80CentralUnit(object):
             self._activate_device_tmp(source)
         elif isinstance(source, JablotronCode):
             self._activate_code(source)
+        elif source_id in JA80CentralUnit.NON_DEVICE_SOURCES:
+            name = JA80CentralUnit.NON_DEVICE_SOURCES[source_id]
+            LOGGER.debug(f"Source {source_id} ({name}) is not a device")
         else:
             LOGGER.warning(f"Unknown source type {source_id}")
 
@@ -2267,6 +2315,8 @@ class JA80CentralUnit(object):
         source = self._get_source(source_id)
         if isinstance(source, JablotronDevice):
             source.available = False
+        elif source_id in JA80CentralUnit.NON_DEVICE_SOURCES:
+            LOGGER.warning(f"Fault reported for {JA80CentralUnit.NON_DEVICE_SOURCES[source_id]}")
         else:
             LOGGER.error(f"Fault called for none device:{source_id}")
 
@@ -2274,6 +2324,8 @@ class JA80CentralUnit(object):
         source = self._get_source(source_id)
         if isinstance(source, JablotronDevice):
             source.available = True
+        elif source_id in JA80CentralUnit.NON_DEVICE_SOURCES:
+            LOGGER.info(f"Fault cleared for {JA80CentralUnit.NON_DEVICE_SOURCES[source_id]}")
         else:
             LOGGER.error(f"Clear_Fault called for none device:{source_id}")
 
@@ -2420,7 +2472,8 @@ class JA80CentralUnit(object):
             self._clear_battery()
         elif event_type == 0x5A:
             event_name = "Unconfirmed alarm"
-            if not self._get_source(source).is_central_unit:
+            source_obj = self._get_source(source)
+            if source_obj is not None and not source_obj.is_central_unit:
                 self._activate_source(source)
             # 			else:
             # This event occurs when an entrance delay is caused by an unconfirmed alarm
@@ -2445,7 +2498,7 @@ class JA80CentralUnit(object):
         # 		if source == 0x0:
         # 			log = f'{event_name}, {date_time_obj.strftime("%H:%M %a %d %b")}'
         # 		else:
-        log = f'{event_name}, {source}:{self._get_source(source).name}, {date_time_obj.strftime("%H:%M %a %d %b")}'
+        log = f'{event_name}, {source}:{self._get_source_name(source)}, {date_time_obj.strftime("%H:%M %a %d %b")}'
 
         if warn:
             LOGGER.warning(log)
@@ -2669,7 +2722,8 @@ class JA80CentralUnit(object):
             # Unconfirmed alarm
             warn = True
             activity_name = "Unconfirmed alarm"
-            if not self._get_source(detail).is_central_unit:
+            source_obj = self._get_source(detail)
+            if source_obj is not None and not source_obj.is_central_unit:
                 self._activate_source(detail)
 
         elif activity == 0x16:
