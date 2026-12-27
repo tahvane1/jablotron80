@@ -104,3 +104,31 @@ def test_unconfirmed_alarm_state_with_non_device_source(event_loop_for_setters):
     unit = _build_unit()
     asyncio.get_event_loop().run_until_complete(unit._process_state(_state(0x40, 0x14, 0x3F), "unconfirmed"))
     assert unit._active_devices == {}
+
+
+# --- who armed / disarmed: a non-device source must not leave the previous actor on the zone ---
+
+
+@pytest.mark.parametrize(
+    "event_code, source, expected",
+    [
+        (0x09, 0x7F, "Service code"),  # unsetting by the service code
+        (0x09, 0x7E, "ARC code"),  # unsetting by the ARC code
+        (0x4E, 0x7F, "Service code"),  # alarm cancelled by the service code
+        (0x0C, 0x3F, "No code"),  # completely set without code
+    ],
+)
+def test_zone_shows_the_actual_actor_not_the_previous_one(event_loop_for_setters, event_code, source, expected):
+    unit = _build_unit()
+    unit._process_event(_event(0x08, 0x44), "set by code 4")
+    zones = [z for z in unit._zones.values() if z is not None and z.enabled]  # disabled zones ignore calls
+    assert zones and all("Code 4" in z.formatted_by for z in zones)
+    unit._process_event(_event(event_code, source), "next action")
+    assert all(z.formatted_by == expected for z in zones), [z.formatted_by for z in zones]
+
+
+def test_zone_actor_for_devices_and_codes_is_unchanged(event_loop_for_setters):
+    unit = _build_unit()
+    assert unit._get_zone_actor(5) is unit._get_source(5)
+    assert unit._get_zone_actor(0x44) is unit._get_source(0x44)
+    assert unit._get_zone_actor(None) is None

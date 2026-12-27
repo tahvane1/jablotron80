@@ -520,6 +520,18 @@ def check_active(func):
 
 
 @dataclass
+@dataclass
+class JablotronOtherSource:
+    """Who/what acted when the source byte is neither a device nor a user code (service code, PGX, ...).
+
+    Only used as a zone's ``by``, so the zone does not keep showing the previous actor.
+    """
+
+    _id: int
+    name: str
+    is_central_unit = False
+
+
 class JablotronZone(JablotronCommon):
     _status: str = field(default="Unknown", init=False)
     _by: Union[JablotronDevice, JablotronCode] = field(default=None, init=False)
@@ -556,6 +568,8 @@ class JablotronZone(JablotronCommon):
             return f"Device {self._by._id}, {self._by.name}"
         elif isinstance(self._by, JablotronCode):
             return f"Code {self._by._id}, {self._by.name}"
+        elif isinstance(self._by, JablotronOtherSource):
+            return self._by.name
         return "Unknown instance"
 
     @property
@@ -2005,6 +2019,11 @@ class JA80CentralUnit(object):
             # TODO convert bytes to int (1-50)
             return self.get_code(source - 64)
 
+    def _get_zone_actor(self, source: bytes) -> Union[JablotronCommon, JablotronOtherSource, None]:
+        if source in JA80CentralUnit.NON_DEVICE_SOURCES:
+            return JablotronOtherSource(source, JA80CentralUnit.NON_DEVICE_SOURCES[source])
+        return self._get_source(source)
+
     def _get_source_name(self, source: bytes) -> str:
         if source is None:
             return "Unknown"
@@ -2072,7 +2091,7 @@ class JA80CentralUnit(object):
         for zone in self._zones.values():
             if zone is not None:
                 function = getattr(zone, function_name)
-                source = self._get_source(source_id)
+                source = self._get_zone_actor(source_id)
                 function(source)
 
     def _get_zone(self, zone_id: int) -> JablotronZone:
@@ -2082,7 +2101,7 @@ class JA80CentralUnit(object):
         zone = self._get_zone(zone_id)
         if zone is not None:
             function = getattr(zone, function_name)
-            source = self._get_source(by)
+            source = self._get_zone_actor(by)
             function(source)
 
     # devices  can be set to different zones even if system is unsplit
