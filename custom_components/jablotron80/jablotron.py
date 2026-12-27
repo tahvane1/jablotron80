@@ -21,6 +21,14 @@ _loop = None  # global variable to store event loop
 # integration recovers automatically once the device returns.
 RECONNECT_BACKOFF_SECONDS = 5
 
+# #167/#168: the automatic detector query presses '?' (ESC) on the shared bus, which cancels whatever a
+# person is typing on a keypad (a code, an arm/bypass sequence). Key presses (0x80-0x8F) and the panel's
+# keypad beeps (0xA0-0xAF) that we did not cause ourselves mean somebody is using a keypad, so no
+# automatic query is started or sent until the bus has been free of them for this long.
+KEYPAD_HOLDOFF_SECONDS = 10.0
+# Key and beep frames arriving this soon after one of our own writes are taken as our own echo/answer.
+OWN_KEYPRESS_ECHO_SECONDS = 2.0
+
 # Time-based, ack-independent staleness sweep (issue #153 follow-up). With many
 # detectors open at once the "?" detail-query response can overflow and never get
 # acked, so the query-gated _update_device() never runs and a detector the panel
@@ -671,6 +679,8 @@ class JablotronCommand:
     # code entries in a row (JA-80K manual, 13.2). A rejected code must therefore
     # never be hammered. Only the code-less "Details" query raises this budget.
     max_retries: int = 2
+    # #167/#168: automatic background commands that must not be sent while somebody uses a keypad.
+    keypad_holdoff: bool = False
 
     def __post_init__(self) -> None:
         self._event = asyncio.Event()
@@ -710,6 +720,9 @@ class JablotronConnection:
         # #97: track when we last received data so a watchdog can detect a
         # silently dead connection (the HID read blocks without a timeout).
         self._last_data_time = time.monotonic()
+        # #167/#168: keypad activity by somebody else, and our own last keypress (to tell them apart).
+        self._last_keypad_activity = float("-inf")
+        self._last_write_time = float("-inf")
         # #153/#167 (heifisch): de-duplicate the repeated detail query so it
         # doesn't pile up behind itself and block disarm.
         self._cmd_list = []
@@ -718,6 +731,14 @@ class JablotronConnection:
     @property
     def seconds_since_last_data(self) -> float:
         return time.monotonic() - self._last_data_time
+
+    @property
+    def seconds_since_keypad_activity(self) -> float:
+        """Seconds since a key press or keypad beep on the bus that was not caused by us."""
+        return time.monotonic() - self._last_keypad_activity
+
+    def keypad_in_use(self) -> bool:
+        return self.seconds_since_keypad_activity < KEYPAD_HOLDOFF_SECONDS
 
     def get_record(self) -> List[bytearray]:
         records = []
@@ -814,9 +835,19 @@ class JablotronConnection:
         # the central-unit watchdog can mark entities unavailable when it stops.
         if records:
             self._last_data_time = time.monotonic()
+            self._note_keypad_activity(records)
         await self._output_q.put(records)
         # self._log_detail(f"Forwarding {len(records)} records")
         self._messages.set()
+
+    def _note_keypad_activity(self, records: List[bytearray]) -> None:
+        now = time.monotonic()
+        if now - self._last_write_time < OWN_KEYPRESS_ECHO_SECONDS:
+            return  # our own key press, its echo and the panel's answer to it
+        for record in records:
+            if record and (0x80 <= record[0] <= 0x8F or 0xA0 <= record[0] <= 0xAF):
+                self._last_keypad_activity = now
+                return
 
     def _log_detail(self, log: str):
         if verbose_connection_logging:
@@ -865,6 +896,14 @@ class JablotronConnection:
                 await self._forward_records(records)
                 send_cmd = await self._get_command()
 
+                if send_cmd is not None and send_cmd.keypad_holdoff and self.keypad_in_use():
+                    # queued before somebody started typing: drop it, the next trigger re-queries
+                    LOGGER.debug(f"{send_cmd} dropped, a keypad is in use")
+                    send_cmd.confirm(False)
+                    self._cmd_q.task_done()
+                    self._send_cmd = None
+                    send_cmd = None
+
                 if send_cmd is not None:
                     accepted = False
                     confirmed = False
@@ -884,6 +923,7 @@ class JablotronConnection:
                             if send_cmd.code is not None:
                                 cmd = self._get_cmd(send_cmd.code[i].to_bytes(1, byteorder="big"))
                                 LOGGER.debug(f"Sending keypress, sequence:{i}")
+                                self._last_write_time = time.monotonic()
                                 await asyncio.to_thread(self._connection.write, cmd)
                                 LOGGER.debug(f"keypress sent, sequence:{i}")
 
@@ -2470,8 +2510,11 @@ class JA80CentralUnit(object):
             DEFAULT_CONFIGURATION_QUERY_DETECTOR_ACTIVITY,
         ):
             return
+        if not manual and self._connection.keypad_in_use():
+            LOGGER.debug("Detector query held off, a keypad is in use")
+            return
         if not self._device_query_pending:
-            await self.send_detail_command()
+            await self.send_detail_command(keypad_holdoff=not manual)
 
     def _confirm_device_query(self) -> None:
         self._device_query_pending = False
@@ -3087,12 +3130,13 @@ class JA80CentralUnit(object):
         await self._connection.add_command(command)
         return await command.wait_for_confirmation()
 
-    async def send_detail_command(self) -> None:
+    async def send_detail_command(self, keypad_holdoff: bool = False) -> None:
         await self._connection.add_command(
             JablotronCommand(
                 name="Details",
                 code=b"\x8e",
                 accepted_prefix=b"\xa4\xff",
+                keypad_holdoff=keypad_holdoff,
                 # #153: a generous budget so the query still gets acked on flaky links.
                 # Safe to raise here, and only here: unlike the arm/disarm sequences this
                 # command carries no access code, so re-sending it cannot trip the panel's
