@@ -1215,6 +1215,7 @@ class JablotronMessage:
         0xB7: TYPE_BEEP,  # beep on set/unset (for all but setting AB)
         0xB8: TYPE_BEEP,  # on setup
         0xBA: TYPE_PING,
+        0xC5: TYPE_PING,  # seen once or twice, ~0-2 s before a delay-zone alarm; meaning unknown
         0xC6: TYPE_PING,
         0xE7: TYPE_EVENT,
         0xEC: TYPE_SAVING,
@@ -2297,6 +2298,67 @@ class JA80CentralUnit(object):
     def _activate_panic_alert(self, source_id: bytes) -> None:
         self._alarm_via_source(source_id)
 
+    # Event codes the panel defines (names as in Jablotron's event texts) that have no handler above.
+    OTHER_EVENT_NAMES = {
+        0x00: "Alarm after panel powering up",
+        0x0A: "Panic alarm",
+        0x0B: "Setting/Unsetting",
+        0x12: "Communicator fault",
+        0x13: "Communicator is working",
+        0x15: "Backup battery O.K.",
+        0x16: "Periphery activated",
+        0x18: "RF jamming detected",
+        0x1C: "Unsetting zone A",
+        0x1D: "Unsetting zone B",
+        0x1E: "Setting zone C",
+        0x1F: "Unsetting zone C",
+        0x20: "Next-delay zone alarm",
+        0x22: "Test OK",
+        0x23: "Test error",
+        0x32: "Low SIM card credit",
+        0x33: "SMS transfer from line",
+        0x43: "Alarm end",
+        0x45: "Data could not be sent to ARC 1",
+        0x46: "Data sent to ARC 2",
+        0x47: "Data could not be sent to ARC 2",
+        0x48: "Data sent to a 3rd place",
+        0x49: "Data could not be sent to a 3rd place",
+        0x4A: "Data sent to a 4th place",
+        0x4B: "Data could not be sent to a 4th place",
+        0x4C: "Data sent to another place",
+        0x4D: "Data could not be sent to another place",
+        0x4F: "Control panel reset",
+        0x53: "No connection",
+        0x54: "Connection renewal",
+        0x55: "Master code reset (1234)",
+        0x56: "Master code changed",
+        0x57: "Report successfully sent",
+        0x58: "Report not sent",
+        0x59: "AC fault longer than 30 minutes",
+        0x5B: "Technical check",
+        0x60: "Engineer reset",
+        0x61: "Engineer reset cleared",
+        0x62: "Date/time changed",
+        0x63: "Set with bypass",
+    }
+    OTHER_EVENTS_WARN = {
+        0x00,
+        0x0A,
+        0x12,
+        0x18,
+        0x20,
+        0x23,
+        0x45,
+        0x47,
+        0x49,
+        0x4B,
+        0x4D,
+        0x53,
+        0x55,
+        0x58,
+        0x59,
+    }
+
     def _process_event(self, data: bytearray, packet_data: str) -> None:
         date_time_obj = self._get_timestamp(data[1:5])  # type: datetime.datetime
         # #151 read-only: update the panel-clock + drift sensors from this event.
@@ -2445,6 +2507,11 @@ class JA80CentralUnit(object):
             event_name = "PGY On"
         elif event_type == 0x5F:
             event_name = "PGY Off"
+
+        elif event_type in JA80CentralUnit.OTHER_EVENT_NAMES:
+            # known event without a handler: logged with its name, no state change
+            event_name = JA80CentralUnit.OTHER_EVENT_NAMES[event_type]
+            warn = event_type in JA80CentralUnit.OTHER_EVENTS_WARN
 
         else:
             LOGGER.error(f"Unknown timestamp event data={packet_data}")
@@ -2640,8 +2707,22 @@ class JA80CentralUnit(object):
         elif activity == 0x0D:
             activity_name = "Entrance delay"
 
+        elif activity == 0x05:
+            activity_name = "Signal quality"
+
         elif activity == 0x0E:
             activity_name = "Test OK"
+
+        elif activity == 0x0F:
+            warn = True
+            activity_name = "Test error"
+
+        elif activity == 0x11:
+            activity_name = "Annual check"
+
+        elif activity == 0x15:
+            warn = True
+            activity_name = "Engineer reset required"
 
         elif activity == 0x10:
             # permanent trigger during standard (unset) mode, e.g. a door open detector
