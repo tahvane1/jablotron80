@@ -2121,13 +2121,15 @@ class JA80CentralUnit(object):
         if source is not None:
             source.active = False
 
+    # These go through _devices, not devices: the latter has only the registered detectors, but faults are
+    # also recorded for the control panel (_devices[0]) and for devices that are not registered.
     def _clear_tampers(self) -> None:
-        for device in self.devices:
+        for device in self._devices.values():
             if device.tampered:
                 device.tampered = False
 
     def _clear_battery(self) -> None:
-        for device in self.devices:
+        for device in self._devices.values():
             if device.battery_low:
                 device.battery_low = False
 
@@ -2335,7 +2337,7 @@ class JA80CentralUnit(object):
             LOGGER.error(f"Clear_Fault called for none device:{source_id}")
 
     def _clear_faults(self) -> None:
-        for device in self.devices:
+        for device in self._devices.values():
             if not device.available:
                 device.available = True
 
@@ -2353,7 +2355,6 @@ class JA80CentralUnit(object):
         0x0B: "Setting/Unsetting",
         0x12: "Communicator fault",
         0x13: "Communicator is working",
-        0x15: "Backup battery O.K.",
         0x16: "Periphery activated",
         0x18: "RF jamming detected",
         0x1C: "Unsetting zone A",
@@ -2488,6 +2489,12 @@ class JA80CentralUnit(object):
             warn = True
             self._device_battery_low(source)
             self._activate_source(source)
+        elif event_type == 0x15:
+            event_name = "Backup battery O.K."
+            source_obj = self._get_source(source)
+            if isinstance(source_obj, JablotronDevice):
+                source_obj.battery_low = False
+            self._clear_source(source)
         elif event_type == 0x17:
             event_name = "24 hours"  # for example panic alarm
             # 24 hours code=source
