@@ -1226,7 +1226,7 @@ class JablotronMessage:
         0xE3: 9,
         0xE4: 9,
         0xE5: 7,
-        0xEF: 10,
+        0xEF: 11,  # ef 42 00 00 00 00 00 00 00 1b ff (issue #4, JA-82Y)
         #  0xe6: 6,
         0xE8: 4,
         0xE9: 6,
