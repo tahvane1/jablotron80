@@ -179,6 +179,7 @@
             "settings_unavailable": "Nastavení se nepodařilo načíst. Je systém odjištěný?"
         },
         "abort": {
+            "cannot_connect": "Z ústředny nepřicházejí žádná data. Zkontrolujte port, kabel a model kabelu.",
             "already_configured": "Jablotron je již nakonfigurovaný",
             "settings_unavailable": "Nastavení se nepodařilo načíst. Je systém odjištěný?"
         }

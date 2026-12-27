@@ -69,7 +69,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "Could not safely load or migrate codes. Check the encryption key and code storage."
         ) from None
     cu = JA80CentralUnit(hass, config, entry.options)
-    await cu.initialize()
+    try:
+        await cu.initialize()
+    except asyncio.TimeoutError:
+        # Home Assistant tries again later, e.g. once the cable or the remote serial port is back.
+        raise ConfigEntryNotReady(f"No status received from the control panel at {cu.serial_port}") from None
 
     device_registry = dr.async_get(hass)
     device_registry.async_get_or_create(

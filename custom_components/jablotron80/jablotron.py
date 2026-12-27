@@ -1,4 +1,5 @@
 import queue
+import select
 import time
 import datetime
 from dataclasses import dataclass, field
@@ -19,6 +20,10 @@ _loop = None  # global variable to store event loop
 # reconnect, so a dropped USB/serial link is retried (not abandoned) and the
 # integration recovers automatically once the device returns.
 RECONNECT_BACKOFF_SECONDS = 5
+
+# How long one wait for data from the JA-82T may block its thread. Closing the device does not wake up a
+# read() that is already waiting, so without a limit the thread would be stuck as long as the panel is silent.
+HID_READ_TIMEOUT_SECONDS = 1.0
 
 # Time-based, ack-independent staleness sweep (issue #153 follow-up). With many
 # detectors open at once the "?" detail-query response can overflow and never get
@@ -1024,6 +1029,12 @@ class JablotronConnectionHID(JablotronConnection):
     def _get_cmd(self, code: bytes) -> bytes:
         return b"\x00\x02\x01" + code
 
+    @staticmethod
+    def _read_report(connection) -> bytes:
+        """Read one report, or b"" when none arrives within HID_READ_TIMEOUT_SECONDS."""
+        readable, _, _ = select.select([connection], [], [], HID_READ_TIMEOUT_SECONDS)
+        return connection.read(64) if readable else b""
+
     async def _read_data(self, max_package_sections: int = 30) -> List[bytearray]:
         read_buffer = []
         ret_val = []
@@ -1038,10 +1049,11 @@ class JablotronConnectionHID(JablotronConnection):
             data = b""
             while data == b"":
                 try:
-                    data = await asyncio.to_thread(self._connection.read, 64)
-                except (OSError, AttributeError, ValueError):
+                    data = await asyncio.to_thread(self._read_report, self._connection)
+                except (OSError, AttributeError, ValueError, TypeError):
                     # #165: None.read -> AttributeError; a closed underlying file ->
-                    # ValueError "I/O operation on closed file". Both occur on a
+                    # ValueError "I/O operation on closed file"; select() on None ->
+                    # TypeError. They occur on a
                     # concurrent disconnect/shutdown - bail cleanly and reconnect.
                     await self.reconnect()
                     return []
@@ -1614,6 +1626,8 @@ class JA80CentralUnit(object):
     # checks at the (shorter) interval below.
     CONNECTION_DATA_TIMEOUT_SECONDS = 30
     CONNECTION_WATCHDOG_INTERVAL_SECONDS = 10
+    # How long initialize() waits for the first status of the panel.
+    INITIAL_STATE_TIMEOUT_SECONDS = 20
 
     def _create_led(self, id_: int, name: str, type: str) -> JablotronLed:
         led = JablotronLed(id_)
@@ -1819,6 +1833,10 @@ class JA80CentralUnit(object):
                 await self._refresh_all_entities()
 
     async def initialize(self) -> None:
+        """Connect and wait for the panel's first status.
+
+        Raises TimeoutError if none arrives. Nothing is left running then.
+        """
         global _loop
 
         async def shutdown_event(_):
@@ -1839,7 +1857,11 @@ class JA80CentralUnit(object):
                 self._stale_device_sweep_loop(),
             )
         ]
-        await asyncio.wait_for(self._havestate.wait(), 20)
+        try:
+            await asyncio.wait_for(self._havestate.wait(), self.INITIAL_STATE_TIMEOUT_SECONDS)
+        except BaseException:  # also when the setup is cancelled
+            await self.shutdown()
+            raise
         LOGGER.info(f"initialization done.")
 
     def is_code_required_for_arm(self) -> bool:

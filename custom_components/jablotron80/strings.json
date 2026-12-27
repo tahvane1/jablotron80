@@ -178,6 +178,7 @@
 			"settings_unavailable": "Could not read settings! Is system disarmed?"
 		},
 		"abort": {
+			"cannot_connect": "No data from the control panel. Check the port, the cable and the cable model.",
 			"already_configured": "Jablotron is already configured",
 			"settings_unavailable":  "Could not read settings! Is system disarmed?"
 		}

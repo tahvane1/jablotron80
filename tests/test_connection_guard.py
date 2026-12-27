@@ -49,6 +49,9 @@ def test_read_data_returns_empty_on_closed_file_valueerror(event_loop_for_setter
     conn = unit._connection
 
     class _ClosedHandle:
+        def fileno(self):
+            raise ValueError("I/O operation on closed file")
+
         def read(self, *args, **kwargs):
             raise ValueError("I/O operation on closed file")
 
