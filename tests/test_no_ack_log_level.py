@@ -1,8 +1,9 @@
 """Tests for the command-aware "no accepted message" log level.
 
 The repeating background "Details" detail-query is expected NOT to be acked on
-most rounds - the JA-80 panel acks roughly one keypress in six, instantly or not
-at all. Reconciliation runs off the rounds that DO ack, and the staleness sweep
+most presses - the panel answers a press with A0 while it shows the next item of
+the keypad status list, and with A4 (the accepted prefix) only when the list ends
+(see test_details_query_list.py). Reconciliation runs off the rounds that DO ack, and the staleness sweep
 covers the rest, so a failed "Details" round is normal operation. Logging it at
 WARN floods the Home Assistant log with ~2-3 false warnings per minute, so the
 "Details" command never escalates to WARN. A real command (arm / disarm /
