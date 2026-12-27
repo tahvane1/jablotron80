@@ -7,7 +7,6 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import logging
 import serial
-import crccheck
 
 from custom_components.jablotron80.const import DEVICE_CONTROL_PANEL
 
@@ -520,6 +519,18 @@ def check_active(func):
 
 
 @dataclass
+@dataclass
+class JablotronOtherSource:
+    """Who/what acted when the source byte is neither a device nor a user code (service code, PGX, ...).
+
+    Only used as a zone's ``by``, so the zone does not keep showing the previous actor.
+    """
+
+    _id: int
+    name: str
+    is_central_unit = False
+
+
 class JablotronZone(JablotronCommon):
     _status: str = field(default="Unknown", init=False)
     _by: Union[JablotronDevice, JablotronCode] = field(default=None, init=False)
@@ -556,6 +567,8 @@ class JablotronZone(JablotronCommon):
             return f"Device {self._by._id}, {self._by.name}"
         elif isinstance(self._by, JablotronCode):
             return f"Code {self._by._id}, {self._by.name}"
+        elif isinstance(self._by, JablotronOtherSource):
+            return self._by.name
         return "Unknown instance"
 
     @property
@@ -768,8 +781,7 @@ class JablotronConnection:
         async with self._lifecycle_lock:
             if self._stop.is_set():
                 return False
-            if (self._connection is not previous_connection
-                    and self._connection is not None):
+            if self._connection is not previous_connection and self._connection is not None:
                 # Another concurrent reconnect already opened a new port.
                 return True
             await self._disconnect_without_lock()
@@ -869,10 +881,12 @@ class JablotronConnection:
                     accepted = False
                     confirmed = False
                     # Per-command retry budget (see JablotronCommand.max_retries).
-                    # The code-less "Details" query raises it so it still gets acked on
-                    # flaky links (#153). Everything carrying the access code keeps the
-                    # low default, so a rejected arm/disarm code is not re-sent into the
-                    # panel's "10 wrong entries in a row" tamper alarm.
+                    # The code-less "Details" query raises it: the panel answers each press
+                    # with A0 while it shows the next item of the keypad status list and with
+                    # A4 (the accepted prefix) only at the end of the list, so the budget is
+                    # the longest list one query can walk (#153). Everything carrying the
+                    # access code keeps the low default, so a rejected arm/disarm code is not
+                    # re-sent into the panel's "10 wrong entries in a row" tamper alarm.
                     retries = send_cmd.max_retries
 
                     while retries >= 0 and not (accepted and confirmed):
@@ -956,8 +970,10 @@ class JablotronConnection:
     @staticmethod
     def _no_ack_log_level(command_name: str, retries: int) -> int:
         # The repeating background "Details" detail-query is EXPECTED not to be
-        # acked on most rounds: the JA-80 panel acks roughly one keypress in six,
-        # instantly or not at all. Reconciliation runs off the rounds that DO ack
+        # "accepted" on most presses: the panel answers a press with A0 while it
+        # shows the next item of the keypad status list (open detectors, faults,
+        # active outputs) and with A4 (the accepted prefix) only when the list
+        # ends, so a query takes one press per item plus one. Reconciliation runs off the rounds that DO ack
         # and the staleness sweep covers the rest, so a failed "Details" round is
         # normal operation, not a fault - it must never reach WARN (otherwise the
         # log fills with ~2-3 false warnings per minute). For real commands
@@ -1215,6 +1231,7 @@ class JablotronMessage:
         0xB7: TYPE_BEEP,  # beep on set/unset (for all but setting AB)
         0xB8: TYPE_BEEP,  # on setup
         0xBA: TYPE_PING,
+        0xC5: TYPE_PING,  # seen once or twice, ~0-2 s before a delay-zone alarm; meaning unknown
         0xC6: TYPE_PING,
         0xE7: TYPE_EVENT,
         0xEC: TYPE_SAVING,
@@ -1226,7 +1243,7 @@ class JablotronMessage:
         0xE3: 9,
         0xE4: 9,
         0xE5: 7,
-        0xEF: 10,
+        0xEF: 11,  # ef 42 00 00 00 00 00 00 00 1b ff (issue #4, JA-82Y)
         #  0xe6: 6,
         0xE8: 4,
         0xE9: 6,
@@ -1302,6 +1319,24 @@ class JablotronMessage:
         return len(record) == JablotronMessage.get_length(main_type, record)
 
     @staticmethod
+    def crc7(data: bytes) -> int:
+        """7-bit CRC of the JA-80 bus.
+
+        The register starts at 0x7F and every bit of ``data`` is shifted in MSB first; whenever bit 7 of
+        the register becomes set it is reduced with 0xA3. The CRC byte of a frame is the CRC of
+        header + payload followed by one 0x00 byte, so it is always 0x00..0x7F and can never be taken for
+        the 0xFF terminator. Equivalently, the CRC over header + payload + CRC byte is 0.
+        """
+        crc = 0x7F
+        for byte in data:
+            for _ in range(8):
+                crc = (crc << 1) | ((byte >> 7) & 1)
+                if crc & 0x80:
+                    crc ^= 0xA3
+                byte = (byte << 1) & 0xFF
+        return crc
+
+    @staticmethod
     def check_crc(packet: bytes) -> bool:
 
         length = len(packet)
@@ -1311,32 +1346,8 @@ class JablotronMessage:
             return True
 
         assert packet[length - 1] == 0xFF
-        expected_checksum = packet[length - 2]
-        data = packet[: length - 2]
-
-        # first attempt to check CRC with one algo
-        crcchecker = crccheck.crc.Crc(
-            8, 70, initvalue=49, xor_output=0, reflect_input=False, reflect_output=False
-        )
-        checksum = crcchecker.calc(data)
-
-        # crc is always < 0x7f, probably dropped top bit because otherwise could be seen as end of packet (0xff). However have verified it is not an CRC7 algo!
-        if not checksum & 0x7F == expected_checksum:
-            # second attempt to check CRC with second algo, don't know why 2 different CRC algs required..... probabyl incorrect, but will see with more data, perhaps the xor_output value is derived from somewhere else?
-            crcchecker = crccheck.crc.Crc(
-                8,
-                70,
-                initvalue=49,
-                xor_output=35,
-                reflect_input=False,
-                reflect_output=False,
-            )
-            checksum = crcchecker.calc(data)
-
-            if not checksum & 0x7F == expected_checksum:
-                return False
-
-        return True
+        # everything but the 0xFF terminator, CRC byte included, must reduce to 0
+        return JablotronMessage.crc7(packet[: length - 1]) == 0
 
     @staticmethod
     def get_message_type_from_record(record, packet_data: bytes) -> str:
@@ -1974,8 +1985,27 @@ class JA80CentralUnit(object):
             else:
                 zone.enabled = False
 
+    # Source bytes that are neither a device (1-50, 0x33 = control panel) nor a user code (0x40 master,
+    # 0x41-0x72 codes 1-50). Values from the panel's display texts; 0x3F is reported for actions done
+    # without a code (e.g. "Completely set without code", "Partial Set A" by key).
+    NON_DEVICE_SOURCES = {
+        0x34: "Keypad",
+        0x35: "Communicator",
+        0x36: "Signal 0/4",
+        0x37: "Signal 1/4",
+        0x38: "Signal 2/4",
+        0x39: "Signal 3/4",
+        0x3A: "Signal 4/4",
+        0x3B: "Code",
+        0x3C: "PGX",
+        0x3D: "PGY",
+        0x3F: "No code",
+        0x7E: "ARC code",
+        0x7F: "Service code",
+    }
+
     def _get_source(self, source: bytes) -> Union[JablotronDevice, JablotronCode, None]:
-        if source is None:
+        if source is None or source in JA80CentralUnit.NON_DEVICE_SOURCES:
             return None
         if source < 0x40:
             # source is device
@@ -1986,9 +2016,16 @@ class JA80CentralUnit(object):
             # TODO convert bytes to int (1-50)
             return self.get_code(source - 64)
 
+    def _get_zone_actor(self, source: bytes) -> Union[JablotronCommon, JablotronOtherSource, None]:
+        if source in JA80CentralUnit.NON_DEVICE_SOURCES:
+            return JablotronOtherSource(source, JA80CentralUnit.NON_DEVICE_SOURCES[source])
+        return self._get_source(source)
+
     def _get_source_name(self, source: bytes) -> str:
         if source is None:
             return "Unknown"
+        if source in JA80CentralUnit.NON_DEVICE_SOURCES:
+            return JA80CentralUnit.NON_DEVICE_SOURCES[source]
         source_obj = self._get_source(source)
         if source_obj is None:
             return "Unknown"
@@ -1996,7 +2033,7 @@ class JA80CentralUnit(object):
             return source_obj.name
 
     def get_device(self, id_: int) -> JablotronDevice:
-        if id_ == 51 or id == 0:
+        if id_ == 51 or id_ == 0:
             return self.central_device
         if not id_ in self._devices:
             self._devices[id_] = JablotronDevice(id_)
@@ -2015,6 +2052,8 @@ class JA80CentralUnit(object):
         return self._zones[id_]
 
     def _device_tampered(self, source: bytes) -> None:
+        if source in JA80CentralUnit.NON_DEVICE_SOURCES:
+            return
         device = self.get_device(source)
         device.tampered = True
         if source == 0x00:
@@ -2029,6 +2068,8 @@ class JA80CentralUnit(object):
                 LOGGER.info("Tampered device not configured in Home Assistant")
 
     def _device_battery_low(self, source: bytes) -> None:
+        if source in JA80CentralUnit.NON_DEVICE_SOURCES:
+            return
         device = self.get_device(source)
         device.battery_low = True
 
@@ -2047,7 +2088,7 @@ class JA80CentralUnit(object):
         for zone in self._zones.values():
             if zone is not None:
                 function = getattr(zone, function_name)
-                source = self._get_source(source_id)
+                source = self._get_zone_actor(source_id)
                 function(source)
 
     def _get_zone(self, zone_id: int) -> JablotronZone:
@@ -2057,7 +2098,7 @@ class JA80CentralUnit(object):
         zone = self._get_zone(zone_id)
         if zone is not None:
             function = getattr(zone, function_name)
-            source = self._get_source(by)
+            source = self._get_zone_actor(by)
             function(source)
 
     # devices  can be set to different zones even if system is unsplit
@@ -2077,7 +2118,8 @@ class JA80CentralUnit(object):
 
     def _clear_source(self, source_id: bytes) -> None:
         source = self._get_source(source_id)
-        source.active = False
+        if source is not None:
+            source.active = False
 
     def _clear_tampers(self) -> None:
         for device in self.devices:
@@ -2096,6 +2138,9 @@ class JA80CentralUnit(object):
             self._activate_device_tmp(source)
         elif isinstance(source, JablotronCode):
             self._activate_code_object(source)
+        elif source_id in JA80CentralUnit.NON_DEVICE_SOURCES:
+            name = JA80CentralUnit.NON_DEVICE_SOURCES[source_id]
+            LOGGER.debug(f"Source {source_id} ({name}) is not a device")
         else:
             LOGGER.warning(f"Unknown source type {source_id}")
 
@@ -2275,6 +2320,8 @@ class JA80CentralUnit(object):
         source = self._get_source(source_id)
         if isinstance(source, JablotronDevice):
             source.available = False
+        elif source_id in JA80CentralUnit.NON_DEVICE_SOURCES:
+            LOGGER.warning(f"Fault reported for {JA80CentralUnit.NON_DEVICE_SOURCES[source_id]}")
         else:
             LOGGER.error(f"Fault called for none device:{source_id}")
 
@@ -2282,6 +2329,8 @@ class JA80CentralUnit(object):
         source = self._get_source(source_id)
         if isinstance(source, JablotronDevice):
             source.available = True
+        elif source_id in JA80CentralUnit.NON_DEVICE_SOURCES:
+            LOGGER.info(f"Fault cleared for {JA80CentralUnit.NON_DEVICE_SOURCES[source_id]}")
         else:
             LOGGER.error(f"Clear_Fault called for none device:{source_id}")
 
@@ -2296,6 +2345,67 @@ class JA80CentralUnit(object):
 
     def _activate_panic_alert(self, source_id: bytes) -> None:
         self._alarm_via_source(source_id)
+
+    # Event codes the panel defines (names as in Jablotron's event texts) that have no handler above.
+    OTHER_EVENT_NAMES = {
+        0x00: "Alarm after panel powering up",
+        0x0A: "Panic alarm",
+        0x0B: "Setting/Unsetting",
+        0x12: "Communicator fault",
+        0x13: "Communicator is working",
+        0x15: "Backup battery O.K.",
+        0x16: "Periphery activated",
+        0x18: "RF jamming detected",
+        0x1C: "Unsetting zone A",
+        0x1D: "Unsetting zone B",
+        0x1E: "Setting zone C",
+        0x1F: "Unsetting zone C",
+        0x20: "Next-delay zone alarm",
+        0x22: "Test OK",
+        0x23: "Test error",
+        0x32: "Low SIM card credit",
+        0x33: "SMS transfer from line",
+        0x43: "Alarm end",
+        0x45: "Data could not be sent to ARC 1",
+        0x46: "Data sent to ARC 2",
+        0x47: "Data could not be sent to ARC 2",
+        0x48: "Data sent to a 3rd place",
+        0x49: "Data could not be sent to a 3rd place",
+        0x4A: "Data sent to a 4th place",
+        0x4B: "Data could not be sent to a 4th place",
+        0x4C: "Data sent to another place",
+        0x4D: "Data could not be sent to another place",
+        0x4F: "Control panel reset",
+        0x53: "No connection",
+        0x54: "Connection renewal",
+        0x55: "Master code reset (1234)",
+        0x56: "Master code changed",
+        0x57: "Report successfully sent",
+        0x58: "Report not sent",
+        0x59: "AC fault longer than 30 minutes",
+        0x5B: "Technical check",
+        0x60: "Engineer reset",
+        0x61: "Engineer reset cleared",
+        0x62: "Date/time changed",
+        0x63: "Set with bypass",
+    }
+    OTHER_EVENTS_WARN = {
+        0x00,
+        0x0A,
+        0x12,
+        0x18,
+        0x20,
+        0x23,
+        0x45,
+        0x47,
+        0x49,
+        0x4B,
+        0x4D,
+        0x53,
+        0x55,
+        0x58,
+        0x59,
+    }
 
     def _process_event(self, data: bytearray, packet_data: str) -> None:
         date_time_obj = self._get_timestamp(data[1:5])  # type: datetime.datetime
@@ -2427,7 +2537,8 @@ class JA80CentralUnit(object):
             self._clear_battery()
         elif event_type == 0x5A:
             event_name = "Unconfirmed alarm"
-            if not self._get_source(source).is_central_unit:
+            source_obj = self._get_source(source)
+            if source_obj is not None and not source_obj.is_central_unit:
                 self._activate_source(source)
             # 			else:
             # This event occurs when an entrance delay is caused by an unconfirmed alarm
@@ -2445,6 +2556,11 @@ class JA80CentralUnit(object):
         elif event_type == 0x5F:
             event_name = "PGY Off"
 
+        elif event_type in JA80CentralUnit.OTHER_EVENT_NAMES:
+            # known event without a handler: logged with its name, no state change
+            event_name = JA80CentralUnit.OTHER_EVENT_NAMES[event_type]
+            warn = event_type in JA80CentralUnit.OTHER_EVENTS_WARN
+
         else:
             LOGGER.error(f"Unknown timestamp event data={packet_data}")
         # crc = data[7]
@@ -2452,7 +2568,7 @@ class JA80CentralUnit(object):
         # 		if source == 0x0:
         # 			log = f'{event_name}, {date_time_obj.strftime("%H:%M %a %d %b")}'
         # 		else:
-        log = f'{event_name}, {source}:{self._get_source(source).name}, {date_time_obj.strftime("%H:%M %a %d %b")}'
+        log = f'{event_name}, {source}:{self._get_source_name(source)}, {date_time_obj.strftime("%H:%M %a %d %b")}'
 
         if warn:
             LOGGER.warning(log)
@@ -2639,8 +2755,22 @@ class JA80CentralUnit(object):
         elif activity == 0x0D:
             activity_name = "Entrance delay"
 
+        elif activity == 0x05:
+            activity_name = "Signal quality"
+
         elif activity == 0x0E:
             activity_name = "Test OK"
+
+        elif activity == 0x0F:
+            warn = True
+            activity_name = "Test error"
+
+        elif activity == 0x11:
+            activity_name = "Annual check"
+
+        elif activity == 0x15:
+            warn = True
+            activity_name = "Engineer reset required"
 
         elif activity == 0x10:
             # permanent trigger during standard (unset) mode, e.g. a door open detector
@@ -2676,7 +2806,8 @@ class JA80CentralUnit(object):
             # Unconfirmed alarm
             warn = True
             activity_name = "Unconfirmed alarm"
-            if not self._get_source(detail).is_central_unit:
+            source_obj = self._get_source(detail)
+            if source_obj is not None and not source_obj.is_central_unit:
                 self._activate_source(detail)
 
         elif activity == 0x16:
@@ -3092,7 +3223,9 @@ class JA80CentralUnit(object):
                 name="Details",
                 code=b"\x8e",
                 accepted_prefix=b"\xa4\xff",
-                # #153: a generous budget so the query still gets acked on flaky links.
+                # #153: each press shows the next status-list item (answered A0); only the
+                # press that ends the list is answered A4. 10 retries = up to 11 presses, so
+                # a list of 11 or more items is never finished in one query.
                 # Safe to raise here, and only here: unlike the arm/disarm sequences this
                 # command carries no access code, so re-sending it cannot trip the panel's
                 # wrong-code tamper alarm.

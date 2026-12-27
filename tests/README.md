@@ -37,7 +37,7 @@ From the repo root (`C:\dev\jablotron-upstream`):
 ```powershell
 # one-time setup
 C:\Python314\python.exe -m venv .venv
-.\.venv\Scripts\python.exe -m pip install pytest pyserial crccheck
+.\.venv\Scripts\python.exe -m pip install pytest pyserial
 
 # run the suite
 .\.venv\Scripts\python.exe -m pytest -v
@@ -47,7 +47,7 @@ Bash equivalent (including dependencies for the credential tests):
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install pytest pyserial crccheck voluptuous cryptography
+.venv/bin/python -m pip install pytest pyserial voluptuous cryptography
 .venv/bin/python -m pytest -v
 node tests/test_user_code_card.cjs
 ```
