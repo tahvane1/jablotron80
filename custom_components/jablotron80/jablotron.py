@@ -21,10 +21,6 @@ _loop = None  # global variable to store event loop
 # integration recovers automatically once the device returns.
 RECONNECT_BACKOFF_SECONDS = 5
 
-# How long one wait for data from the JA-82T may block its thread. Closing the device does not wake up a
-# read() that is already waiting, so without a limit the thread would be stuck as long as the panel is silent.
-HID_READ_TIMEOUT_SECONDS = 1.0
-
 # Time-based, ack-independent staleness sweep (issue #153 follow-up). With many
 # detectors open at once the "?" detail-query response can overflow and never get
 # acked, so the query-gated _update_device() never runs and a detector the panel
@@ -34,6 +30,10 @@ HID_READ_TIMEOUT_SECONDS = 1.0
 # timeout. This ONLY deactivates, never activates. 120s is ~3 worst-case cycles.
 DEVICE_STALE_TIMEOUT_SECONDS = 120
 STALE_SWEEP_INTERVAL_SECONDS = 10
+
+# How long one wait for data from the JA-82T may block its thread. Closing the device does not wake up a
+# read() that is already waiting, so without a limit the thread would be stuck as long as the panel is silent.
+HID_READ_TIMEOUT_SECONDS = 1.0
 
 
 from typing import Any, Dict, Optional, Union, Callable
