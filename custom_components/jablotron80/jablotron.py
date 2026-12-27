@@ -2095,7 +2095,7 @@ class JA80CentralUnit(object):
             self._activate_device(source)
             self._activate_device_tmp(source)
         elif isinstance(source, JablotronCode):
-            self._activate_code(source)
+            self._activate_code_object(source)
         else:
             LOGGER.warning(f"Unknown source type {source_id}")
 
@@ -2381,7 +2381,6 @@ class JA80CentralUnit(object):
         elif event_type == 0x17:
             event_name = "24 hours"  # for example panic alarm
             # 24 hours code=source
-            source = self._get_source(source)
             self._activate_source(source)
         elif event_type == 0x1A:
             event_name = "Setting Zone A"
