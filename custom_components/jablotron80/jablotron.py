@@ -955,6 +955,13 @@ class JablotronConnection:
 
             except Exception:
                 LOGGER.exception("Unexpected error in packet loop")
+                if self._send_cmd is not None:
+                    # Report the command that was being sent as failed: somebody may be waiting for
+                    # it, and as long as it counts as in flight every later "Details" query is
+                    # dropped as its duplicate.
+                    self._send_cmd.confirm(False)
+                    self._cmd_q.task_done()
+                    self._send_cmd = None
         await self.disconnect()
 
     async def read_until_found(self, prefix: str, max_records: int = 10) -> bool:
