@@ -7,7 +7,6 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import logging
 import serial
-import crccheck
 
 from custom_components.jablotron80.const import DEVICE_CONTROL_PANEL
 
@@ -1302,6 +1301,24 @@ class JablotronMessage:
         return len(record) == JablotronMessage.get_length(main_type, record)
 
     @staticmethod
+    def crc7(data: bytes) -> int:
+        """7-bit CRC of the JA-80 bus.
+
+        The register starts at 0x7F and every bit of ``data`` is shifted in MSB first; whenever bit 7 of
+        the register becomes set it is reduced with 0xA3. The CRC byte of a frame is the CRC of
+        header + payload followed by one 0x00 byte, so it is always 0x00..0x7F and can never be taken for
+        the 0xFF terminator. Equivalently, the CRC over header + payload + CRC byte is 0.
+        """
+        crc = 0x7F
+        for byte in data:
+            for _ in range(8):
+                crc = (crc << 1) | ((byte >> 7) & 1)
+                if crc & 0x80:
+                    crc ^= 0xA3
+                byte = (byte << 1) & 0xFF
+        return crc
+
+    @staticmethod
     def check_crc(packet: bytes) -> bool:
 
         length = len(packet)
@@ -1311,32 +1328,8 @@ class JablotronMessage:
             return True
 
         assert packet[length - 1] == 0xFF
-        expected_checksum = packet[length - 2]
-        data = packet[: length - 2]
-
-        # first attempt to check CRC with one algo
-        crcchecker = crccheck.crc.Crc(
-            8, 70, initvalue=49, xor_output=0, reflect_input=False, reflect_output=False
-        )
-        checksum = crcchecker.calc(data)
-
-        # crc is always < 0x7f, probably dropped top bit because otherwise could be seen as end of packet (0xff). However have verified it is not an CRC7 algo!
-        if not checksum & 0x7F == expected_checksum:
-            # second attempt to check CRC with second algo, don't know why 2 different CRC algs required..... probabyl incorrect, but will see with more data, perhaps the xor_output value is derived from somewhere else?
-            crcchecker = crccheck.crc.Crc(
-                8,
-                70,
-                initvalue=49,
-                xor_output=35,
-                reflect_input=False,
-                reflect_output=False,
-            )
-            checksum = crcchecker.calc(data)
-
-            if not checksum & 0x7F == expected_checksum:
-                return False
-
-        return True
+        # everything but the 0xFF terminator, CRC byte included, must reduce to 0
+        return JablotronMessage.crc7(packet[: length - 1]) == 0
 
     @staticmethod
     def get_message_type_from_record(record, packet_data: bytes) -> str:
