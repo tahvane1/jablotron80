@@ -1720,6 +1720,8 @@ class JA80CentralUnit(object):
         self._mode = None
 
         self._stop = asyncio.Event()
+        self._tasks = []  # background tasks started by initialize()
+        self._unsub_stop_listener = None
         self._havestate = asyncio.Event()  # has the first state message been received
 
         if CONFIGURATION_CENTRAL_SETTINGS in config:
@@ -1825,13 +1827,18 @@ class JA80CentralUnit(object):
         LOGGER.info("initializing")
         await self._connection.connect()
         if not self._hass is None:
-            self._hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, shutdown_event)
-        _loop = asyncio.get_event_loop()
-        _loop.create_task(self.processing_loop())
-        asyncio.create_task(self._connection.read_send_packet_loop())
-        asyncio.create_task(self._connection_watchdog())
-        # #153 follow-up: ack-independent safety-net sweep for stale detectors.
-        asyncio.create_task(self._stale_device_sweep_loop())
+            self._unsub_stop_listener = self._hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, shutdown_event)
+        _loop = asyncio.get_running_loop()
+        self._tasks = [
+            asyncio.create_task(coroutine)
+            for coroutine in (
+                self.processing_loop(),
+                self._connection.read_send_packet_loop(),
+                self._connection_watchdog(),
+                # #153 follow-up: ack-independent safety-net sweep for stale detectors.
+                self._stale_device_sweep_loop(),
+            )
+        ]
         await asyncio.wait_for(self._havestate.wait(), 20)
         LOGGER.info(f"initialization done.")
 
@@ -3307,7 +3314,16 @@ class JA80CentralUnit(object):
     async def shutdown(self) -> None:
         self._connection.shutdown()
         self._stop.set()
+        if self._unsub_stop_listener is not None:
+            self._unsub_stop_listener()
+            self._unsub_stop_listener = None
+        # Close the port first: a port that is just being opened is closed by reconnect() itself.
         await self._connection.disconnect()
+        # The loops only look at _stop between two waits (one of them has no timeout), so end them here.
+        tasks, self._tasks = self._tasks, []
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def arm(self, code: str, zone: str = None) -> None:
         if zone is None:
