@@ -768,8 +768,7 @@ class JablotronConnection:
         async with self._lifecycle_lock:
             if self._stop.is_set():
                 return False
-            if (self._connection is not previous_connection
-                    and self._connection is not None):
+            if self._connection is not previous_connection and self._connection is not None:
                 # Another concurrent reconnect already opened a new port.
                 return True
             await self._disconnect_without_lock()
