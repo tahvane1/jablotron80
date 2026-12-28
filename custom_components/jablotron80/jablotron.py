@@ -259,7 +259,8 @@ class JablotronCommon:
 
     @reaction.setter
     def reaction(self, reaction: str) -> None:
-        self._reaction = JablotronConstants.JABLOTRON_REACTION_MAPPING[reaction]
+        # An unknown value must not make the device (or code) disappear from the setup.
+        self._reaction = JablotronConstants.JABLOTRON_REACTION_MAPPING.get(reaction, f"Unknown ({reaction})")
 
     @property
     def name(self) -> str:
@@ -1410,7 +1411,9 @@ class JablotronMessage:
             LOGGER.debug("Short packet, no CRC to check")
             return True
 
-        assert packet[length - 1] == 0xFF
+        if packet[length - 1] != 0xFF:
+            # cut off, e.g. by a read timeout in the middle of a frame
+            return False
         # everything but the 0xFF terminator, CRC byte included, must reduce to 0
         return JablotronMessage.crc7(packet[: length - 1]) == 0
 
@@ -2490,7 +2493,7 @@ class JA80CentralUnit(object):
     }
 
     def _process_event(self, data: bytearray, packet_data: str) -> None:
-        date_time_obj = self._get_timestamp(data[1:5])  # type: datetime.datetime
+        date_time_obj = self._get_timestamp(data[1:5])  # type: Optional[datetime.datetime]
         # #151 read-only: update the panel-clock + drift sensors from this event.
         self._update_panel_clock(date_time_obj)
         event_type = data[5]
@@ -2650,7 +2653,8 @@ class JA80CentralUnit(object):
         # 		if source == 0x0:
         # 			log = f'{event_name}, {date_time_obj.strftime("%H:%M %a %d %b")}'
         # 		else:
-        log = f'{event_name}, {source}:{self._get_source_name(source)}, {date_time_obj.strftime("%H:%M %a %d %b")}'
+        event_time = "unknown time" if date_time_obj is None else date_time_obj.strftime("%H:%M %a %d %b")
+        log = f"{event_name}, {source}:{self._get_source_name(source)}, {event_time}"
 
         if warn:
             LOGGER.warning(log)
@@ -2957,13 +2961,18 @@ class JA80CentralUnit(object):
         # LOGGER.info(f'Status: {hex(status)}, {format(status, "008b")}')
         # LOGGER.info(f'{self}')
 
-    def _get_timestamp(self, data: bytearray) -> None:
+    def _get_timestamp(self, data: bytearray) -> Optional[datetime.datetime]:
         day = f"{data[0]:02x}"
         month = f"{data[1]:02x}"
         hours = f"{data[2]:02x}"
         minutes = f"{data[3]:02x}"
         date_time_str = f"{self._year}-{month}-{day} {hours}:{minutes}"
-        return datetime.datetime.strptime(date_time_str, "%Y-%m-%d %H:%M")
+        try:
+            return datetime.datetime.strptime(date_time_str, "%Y-%m-%d %H:%M")
+        except ValueError:
+            # e.g. the panel clock was never set; the event itself still counts
+            LOGGER.debug(f"Invalid panel time {date_time_str}")
+            return None
 
     def _update_panel_clock(self, panel_dt) -> None:
         # #151 read-only: surface the panel's own clock and its drift vs HA time.
@@ -3244,7 +3253,8 @@ class JA80CentralUnit(object):
             pass
         elif message_type == JablotronMessage.TYPE_BEEP:
             beep = JablotronKeyPress.get_beep_option(data[0] & 0x0F)
-            LOGGER.info("Keypad Beep: " + hex(data[0]) + ", " + str(beep["desc"]))
+            description = beep["desc"] if isinstance(beep, dict) else beep
+            LOGGER.info(f"Keypad Beep: {hex(data[0])}, {description}")
             # A4 incorrect?
             # A0 "received"?
             # A1 correct?
@@ -3425,13 +3435,20 @@ class JA80CentralUnit(object):
                     for record in records:
                         if record != previous_record:
                             previous_record = record
-                            await self._process_message(record)
+                            try:
+                                await self._process_message(record)
+                            except Exception as ex:
+                                # Go on with the next record. Only the type is logged: the text of
+                                # an exception may contain bus data (codes, key presses).
+                                LOGGER.error(
+                                    f"Unexpected {type(ex).__name__} processing record; raw payload omitted"
+                                )
                             await asyncio.sleep(0)  # sleep on every message processed to not block event loop
 
                 self._connection._messages.clear()  # once all messages are processed, clear flag
 
-            except Exception:
-                LOGGER.error("Unexpected error processing record; raw payload omitted")
+            except Exception as ex:
+                LOGGER.error(f"Unexpected {type(ex).__name__} in processing loop; raw payload omitted")
 
     # this is just for console testing
     async def status_loop(self) -> None:
