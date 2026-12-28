@@ -185,3 +185,9 @@ def test_lost_connection_reports_the_failure():
     panel.write = write
     assert not _run(panel, "disarm")
     assert bytes(panel.writes) == CODE[:1]
+
+
+def test_clearing_key_is_not_taken_for_somebody_at_a_keypad():
+    panel = FakePanel(armed=True, lost_answers=[2])
+    assert _run(panel, "disarm")
+    assert ESC in panel.writes and not panel.connection.keypad_in_use()

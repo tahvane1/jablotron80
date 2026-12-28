@@ -1,4 +1,5 @@
 import queue
+import select
 import time
 import datetime
 from dataclasses import dataclass, field
@@ -20,6 +21,15 @@ _loop = None  # global variable to store event loop
 # integration recovers automatically once the device returns.
 RECONNECT_BACKOFF_SECONDS = 5
 
+# #167/#168: the automatic detector query presses '?' (ESC) on the shared bus, which cancels whatever a
+# person is typing on a keypad (a code, an arm/bypass sequence). Key presses (0x80-0x8F) and the panel's
+# keypad beeps (0xA0-0xAF) that we did not cause ourselves mean somebody is using a keypad, so no
+# automatic query is started or sent until the bus has been free of them for this long.
+KEYPAD_HOLDOFF_SECONDS = 10.0
+# For this long after one of our own key presses, a frame with that same key is taken as its echo and a
+# beep as the panel's answer to it. Any other key is somebody else's, however recently we wrote.
+OWN_KEYPRESS_ECHO_SECONDS = 2.0
+
 # Time-based, ack-independent staleness sweep (issue #153 follow-up). With many
 # detectors open at once the "?" detail-query response can overflow and never get
 # acked, so the query-gated _update_device() never runs and a detector the panel
@@ -29,6 +39,10 @@ RECONNECT_BACKOFF_SECONDS = 5
 # timeout. This ONLY deactivates, never activates. 120s is ~3 worst-case cycles.
 DEVICE_STALE_TIMEOUT_SECONDS = 120
 STALE_SWEEP_INTERVAL_SECONDS = 10
+
+# How long one wait for data from the JA-82T may block its thread. Closing the device does not wake up a
+# read() that is already waiting, so without a limit the thread would be stuck as long as the panel is silent.
+HID_READ_TIMEOUT_SECONDS = 1.0
 
 
 from typing import Any, Dict, Optional, Union, Callable
@@ -245,7 +259,8 @@ class JablotronCommon:
 
     @reaction.setter
     def reaction(self, reaction: str) -> None:
-        self._reaction = JablotronConstants.JABLOTRON_REACTION_MAPPING[reaction]
+        # An unknown value must not make the device (or code) disappear from the setup.
+        self._reaction = JablotronConstants.JABLOTRON_REACTION_MAPPING.get(reaction, f"Unknown ({reaction})")
 
     @property
     def name(self) -> str:
@@ -691,6 +706,9 @@ class JablotronCommand:
     PURPOSE_SET = "set"
     PURPOSE_UNSET = "unset"
 
+    # #167/#168: automatic background commands that must not be sent while somebody uses a keypad.
+    keypad_holdoff: bool = False
+
     def __post_init__(self) -> None:
         self._event = asyncio.Event()
 
@@ -741,6 +759,9 @@ class JablotronConnection:
         # #97: track when we last received data so a watchdog can detect a
         # silently dead connection (the HID read blocks without a timeout).
         self._last_data_time = time.monotonic()
+        # #167/#168: keypad activity by somebody else, and our own key presses (to tell them apart).
+        self._last_keypad_activity = float("-inf")
+        self._own_keypresses = {}  # key byte -> time we last sent it
         # #153/#167 (heifisch): de-duplicate the repeated detail query so it
         # doesn't pile up behind itself and block disarm.
         self._cmd_list = []
@@ -749,6 +770,14 @@ class JablotronConnection:
     @property
     def seconds_since_last_data(self) -> float:
         return time.monotonic() - self._last_data_time
+
+    @property
+    def seconds_since_keypad_activity(self) -> float:
+        """Seconds since a key press or keypad beep on the bus that was not caused by us."""
+        return time.monotonic() - self._last_keypad_activity
+
+    def keypad_in_use(self) -> bool:
+        return self.seconds_since_keypad_activity < KEYPAD_HOLDOFF_SECONDS
 
     def get_record(self) -> List[bytearray]:
         records = []
@@ -845,6 +874,7 @@ class JablotronConnection:
         if records:
             self._last_data_time = time.monotonic()
             self._note_panel_state(records)
+            self._note_keypad_activity(records)
         await self._output_q.put(records)
         # self._log_detail(f"Forwarding {len(records)} records")
         self._messages.set()
@@ -860,8 +890,29 @@ class JablotronConnection:
         if not self.is_connected():
             return
         LOGGER.debug("clearing incomplete key entry")
+        self._note_own_keypress(0x8E)  # its echo is ours, not somebody at a keypad
         await asyncio.to_thread(self._connection.write, self._get_cmd(JablotronKeyPress.get_key_command("#")))
         await self.read_until_found((b"\xa0\xff", b"\xa4\xff"))
+
+    def _note_own_keypress(self, key: int) -> None:
+        self._own_keypresses[key] = time.monotonic()
+
+    def _note_keypad_activity(self, records: List[bytearray]) -> None:
+        # The detector query can repeat faster than OWN_KEYPRESS_ECHO_SECONDS (#214: every ~1.3 s), so
+        # "we wrote recently" alone must not hide other keys: compare with the keys we really sent.
+        now = time.monotonic()
+        own_keys = {
+            key for key, sent in self._own_keypresses.items() if now - sent < OWN_KEYPRESS_ECHO_SECONDS
+        }
+        for record in records:
+            if not record:
+                continue
+            foreign_key = 0x80 <= record[0] <= 0x8F and record[0] not in own_keys
+            # a beep does not say whose key it answers
+            foreign_beep = 0xA0 <= record[0] <= 0xAF and not own_keys
+            if foreign_key or foreign_beep:
+                self._last_keypad_activity = now
+                return
 
     def _log_detail(self, log: str):
         if verbose_connection_logging:
@@ -913,6 +964,7 @@ class JablotronConnection:
                 if send_cmd is not None:
                     accepted = False
                     confirmed = False
+                    held_off = False
                     # Per-command retry budget (see JablotronCommand.max_retries).
                     # The code-less "Details" query raises it: the panel answers each press
                     # with A0 while it shows the next item of the keypad status list and with
@@ -924,6 +976,13 @@ class JablotronConnection:
                     state_before = self._panel_state
 
                     while retries >= 0 and not (accepted and confirmed):
+                        if send_cmd.keypad_holdoff and self.keypad_in_use():
+                            # Somebody started typing after this was queued, or while it walks a
+                            # long status list: stop pressing '?', the next trigger re-queries.
+                            LOGGER.debug(f"{send_cmd} dropped, a keypad is in use")
+                            held_off = True
+                            break
+
                         for i in range(len(send_cmd.code)):
                             accepted_prefix = (
                                 send_cmd.accepted_prefix if i == len(send_cmd.code) - 1 else b"\xa0\xff"
@@ -933,6 +992,7 @@ class JablotronConnection:
                                 cmd = self._get_cmd(send_cmd.code[i].to_bytes(1, byteorder="big"))
                                 LOGGER.debug(f"Sending keypress, sequence:{i}")
                                 self._panel_state = None
+                                self._note_own_keypress(send_cmd.code[i])
                                 await asyncio.to_thread(self._connection.write, cmd)
                                 LOGGER.debug(f"keypress sent, sequence:{i}")
 
@@ -994,7 +1054,8 @@ class JablotronConnection:
                         # Budget exhausted without the command ever succeeding. Report the
                         # failure, otherwise anyone awaiting wait_for_confirmation() waits
                         # forever - read_settings() does exactly that, during startup.
-                        LOGGER.warning(f"command {send_cmd} not confirmed")
+                        if not held_off:
+                            LOGGER.warning(f"command {send_cmd} not confirmed")
                         send_cmd.confirm(False)
 
                     self._cmd_q.task_done()
@@ -1002,6 +1063,13 @@ class JablotronConnection:
 
             except Exception:
                 LOGGER.exception("Unexpected error in packet loop")
+                if self._send_cmd is not None:
+                    # Report the command that was being sent as failed: somebody may be waiting for
+                    # it, and as long as it counts as in flight every later "Details" query is
+                    # dropped as its duplicate.
+                    self._send_cmd.confirm(False)
+                    self._cmd_q.task_done()
+                    self._send_cmd = None
         await self.disconnect()
 
     async def read_until_found(self, prefix: Union[bytes, tuple], max_records: int = 10) -> bool:
@@ -1071,6 +1139,12 @@ class JablotronConnectionHID(JablotronConnection):
     def _get_cmd(self, code: bytes) -> bytes:
         return b"\x00\x02\x01" + code
 
+    @staticmethod
+    def _read_report(connection) -> bytes:
+        """Read one report, or b"" when none arrives within HID_READ_TIMEOUT_SECONDS."""
+        readable, _, _ = select.select([connection], [], [], HID_READ_TIMEOUT_SECONDS)
+        return connection.read(64) if readable else b""
+
     async def _read_data(self, max_package_sections: int = 30) -> List[bytearray]:
         read_buffer = []
         ret_val = []
@@ -1085,10 +1159,11 @@ class JablotronConnectionHID(JablotronConnection):
             data = b""
             while data == b"":
                 try:
-                    data = await asyncio.to_thread(self._connection.read, 64)
-                except (OSError, AttributeError, ValueError):
+                    data = await asyncio.to_thread(self._read_report, self._connection)
+                except (OSError, AttributeError, ValueError, TypeError):
                     # #165: None.read -> AttributeError; a closed underlying file ->
-                    # ValueError "I/O operation on closed file". Both occur on a
+                    # ValueError "I/O operation on closed file"; select() on None ->
+                    # TypeError. They occur on a
                     # concurrent disconnect/shutdown - bail cleanly and reconnect.
                     await self.reconnect()
                     return []
@@ -1392,7 +1467,9 @@ class JablotronMessage:
             LOGGER.debug("Short packet, no CRC to check")
             return True
 
-        assert packet[length - 1] == 0xFF
+        if packet[length - 1] != 0xFF:
+            # cut off, e.g. by a read timeout in the middle of a frame
+            return False
         # everything but the 0xFF terminator, CRC byte included, must reduce to 0
         return JablotronMessage.crc7(packet[: length - 1]) == 0
 
@@ -1661,6 +1738,8 @@ class JA80CentralUnit(object):
     # checks at the (shorter) interval below.
     CONNECTION_DATA_TIMEOUT_SECONDS = 30
     CONNECTION_WATCHDOG_INTERVAL_SECONDS = 10
+    # How long initialize() waits for the first status of the panel.
+    INITIAL_STATE_TIMEOUT_SECONDS = 20
 
     def _create_led(self, id_: int, name: str, type: str) -> JablotronLed:
         led = JablotronLed(id_)
@@ -1767,6 +1846,8 @@ class JA80CentralUnit(object):
         self._mode = None
 
         self._stop = asyncio.Event()
+        self._tasks = []  # background tasks started by initialize()
+        self._unsub_stop_listener = None
         self._havestate = asyncio.Event()  # has the first state message been received
 
         if CONFIGURATION_CENTRAL_SETTINGS in config:
@@ -1864,6 +1945,10 @@ class JA80CentralUnit(object):
                 await self._refresh_all_entities()
 
     async def initialize(self) -> None:
+        """Connect and wait for the panel's first status.
+
+        Raises TimeoutError if none arrives. Nothing is left running then.
+        """
         global _loop
 
         async def shutdown_event(_):
@@ -1872,14 +1957,23 @@ class JA80CentralUnit(object):
         LOGGER.info("initializing")
         await self._connection.connect()
         if not self._hass is None:
-            self._hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, shutdown_event)
-        _loop = asyncio.get_event_loop()
-        _loop.create_task(self.processing_loop())
-        asyncio.create_task(self._connection.read_send_packet_loop())
-        asyncio.create_task(self._connection_watchdog())
-        # #153 follow-up: ack-independent safety-net sweep for stale detectors.
-        asyncio.create_task(self._stale_device_sweep_loop())
-        await asyncio.wait_for(self._havestate.wait(), 20)
+            self._unsub_stop_listener = self._hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, shutdown_event)
+        _loop = asyncio.get_running_loop()
+        self._tasks = [
+            asyncio.create_task(coroutine)
+            for coroutine in (
+                self.processing_loop(),
+                self._connection.read_send_packet_loop(),
+                self._connection_watchdog(),
+                # #153 follow-up: ack-independent safety-net sweep for stale detectors.
+                self._stale_device_sweep_loop(),
+            )
+        ]
+        try:
+            await asyncio.wait_for(self._havestate.wait(), self.INITIAL_STATE_TIMEOUT_SECONDS)
+        except BaseException:  # also when the setup is cancelled
+            await self.shutdown()
+            raise
         LOGGER.info(f"initialization done.")
 
     def is_code_required_for_arm(self) -> bool:
@@ -2168,13 +2262,15 @@ class JA80CentralUnit(object):
         if source is not None:
             source.active = False
 
+    # These go through _devices, not devices: the latter has only the registered detectors, but faults are
+    # also recorded for the control panel (_devices[0]) and for devices that are not registered.
     def _clear_tampers(self) -> None:
-        for device in self.devices:
+        for device in self._devices.values():
             if device.tampered:
                 device.tampered = False
 
     def _clear_battery(self) -> None:
-        for device in self.devices:
+        for device in self._devices.values():
             if device.battery_low:
                 device.battery_low = False
 
@@ -2184,7 +2280,7 @@ class JA80CentralUnit(object):
             self._activate_device(source)
             self._activate_device_tmp(source)
         elif isinstance(source, JablotronCode):
-            self._activate_code(source)
+            self._activate_code_object(source)
         elif source_id in JA80CentralUnit.NON_DEVICE_SOURCES:
             name = JA80CentralUnit.NON_DEVICE_SOURCES[source_id]
             LOGGER.debug(f"Source {source_id} ({name}) is not a device")
@@ -2382,7 +2478,7 @@ class JA80CentralUnit(object):
             LOGGER.error(f"Clear_Fault called for none device:{source_id}")
 
     def _clear_faults(self) -> None:
-        for device in self.devices:
+        for device in self._devices.values():
             if not device.available:
                 device.available = True
 
@@ -2400,7 +2496,6 @@ class JA80CentralUnit(object):
         0x0B: "Setting/Unsetting",
         0x12: "Communicator fault",
         0x13: "Communicator is working",
-        0x15: "Backup battery O.K.",
         0x16: "Periphery activated",
         0x18: "RF jamming detected",
         0x1C: "Unsetting zone A",
@@ -2455,7 +2550,7 @@ class JA80CentralUnit(object):
     }
 
     def _process_event(self, data: bytearray, packet_data: str) -> None:
-        date_time_obj = self._get_timestamp(data[1:5])  # type: datetime.datetime
+        date_time_obj = self._get_timestamp(data[1:5])  # type: Optional[datetime.datetime]
         # #151 read-only: update the panel-clock + drift sensors from this event.
         self._update_panel_clock(date_time_obj)
         event_type = data[5]
@@ -2535,10 +2630,15 @@ class JA80CentralUnit(object):
             warn = True
             self._device_battery_low(source)
             self._activate_source(source)
+        elif event_type == 0x15:
+            event_name = "Backup battery O.K."
+            source_obj = self._get_source(source)
+            if isinstance(source_obj, JablotronDevice):
+                source_obj.battery_low = False
+            self._clear_source(source)
         elif event_type == 0x17:
             event_name = "24 hours"  # for example panic alarm
             # 24 hours code=source
-            source = self._get_source(source)
             self._activate_source(source)
         elif event_type == 0x1A:
             event_name = "Setting Zone A"
@@ -2616,7 +2716,8 @@ class JA80CentralUnit(object):
         # 		if source == 0x0:
         # 			log = f'{event_name}, {date_time_obj.strftime("%H:%M %a %d %b")}'
         # 		else:
-        log = f'{event_name}, {source}:{self._get_source_name(source)}, {date_time_obj.strftime("%H:%M %a %d %b")}'
+        event_time = "unknown time" if date_time_obj is None else date_time_obj.strftime("%H:%M %a %d %b")
+        log = f"{event_name}, {source}:{self._get_source_name(source)}, {event_time}"
 
         if warn:
             LOGGER.warning(log)
@@ -2633,8 +2734,11 @@ class JA80CentralUnit(object):
             DEFAULT_CONFIGURATION_QUERY_DETECTOR_ACTIVITY,
         ):
             return
+        if not manual and self._connection.keypad_in_use():
+            LOGGER.debug("Detector query held off, a keypad is in use")
+            return
         if not self._device_query_pending:
-            await self.send_detail_command()
+            await self.send_detail_command(keypad_holdoff=not manual)
 
     def _confirm_device_query(self) -> None:
         self._device_query_pending = False
@@ -2920,13 +3024,18 @@ class JA80CentralUnit(object):
         # LOGGER.info(f'Status: {hex(status)}, {format(status, "008b")}')
         # LOGGER.info(f'{self}')
 
-    def _get_timestamp(self, data: bytearray) -> None:
+    def _get_timestamp(self, data: bytearray) -> Optional[datetime.datetime]:
         day = f"{data[0]:02x}"
         month = f"{data[1]:02x}"
         hours = f"{data[2]:02x}"
         minutes = f"{data[3]:02x}"
         date_time_str = f"{self._year}-{month}-{day} {hours}:{minutes}"
-        return datetime.datetime.strptime(date_time_str, "%Y-%m-%d %H:%M")
+        try:
+            return datetime.datetime.strptime(date_time_str, "%Y-%m-%d %H:%M")
+        except ValueError:
+            # e.g. the panel clock was never set; the event itself still counts
+            LOGGER.debug(f"Invalid panel time {date_time_str}")
+            return None
 
     def _update_panel_clock(self, panel_dt) -> None:
         # #151 read-only: surface the panel's own clock and its drift vs HA time.
@@ -3207,7 +3316,8 @@ class JA80CentralUnit(object):
             pass
         elif message_type == JablotronMessage.TYPE_BEEP:
             beep = JablotronKeyPress.get_beep_option(data[0] & 0x0F)
-            LOGGER.info("Keypad Beep: " + hex(data[0]) + ", " + str(beep["desc"]))
+            description = beep["desc"] if isinstance(beep, dict) else beep
+            LOGGER.info(f"Keypad Beep: {hex(data[0])}, {description}")
             # A4 incorrect?
             # A0 "received"?
             # A1 correct?
@@ -3265,12 +3375,13 @@ class JA80CentralUnit(object):
         await self._connection.add_command(command)
         return await command.wait_for_confirmation()
 
-    async def send_detail_command(self) -> None:
+    async def send_detail_command(self, keypad_holdoff: bool = False) -> None:
         await self._connection.add_command(
             JablotronCommand(
                 name="Details",
                 code=b"\x8e",
                 accepted_prefix=b"\xa4\xff",
+                keypad_holdoff=keypad_holdoff,
                 # #153: each press shows the next status-list item (answered A0); only the
                 # press that ends the list is answered A4. 10 retries = up to 11 presses, so
                 # a list of 11 or more items is never finished in one query.
@@ -3359,7 +3470,16 @@ class JA80CentralUnit(object):
     async def shutdown(self) -> None:
         self._connection.shutdown()
         self._stop.set()
+        if self._unsub_stop_listener is not None:
+            self._unsub_stop_listener()
+            self._unsub_stop_listener = None
+        # Close the port first: a port that is just being opened is closed by reconnect() itself.
         await self._connection.disconnect()
+        # The loops only look at _stop between two waits (one of them has no timeout), so end them here.
+        tasks, self._tasks = self._tasks, []
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def arm(self, code: str, zone: str = None) -> None:
         if zone is None:
@@ -3390,13 +3510,20 @@ class JA80CentralUnit(object):
                     for record in records:
                         if record != previous_record:
                             previous_record = record
-                            await self._process_message(record)
+                            try:
+                                await self._process_message(record)
+                            except Exception as ex:
+                                # Go on with the next record. Only the type is logged: the text of
+                                # an exception may contain bus data (codes, key presses).
+                                LOGGER.error(
+                                    f"Unexpected {type(ex).__name__} processing record; raw payload omitted"
+                                )
                             await asyncio.sleep(0)  # sleep on every message processed to not block event loop
 
                 self._connection._messages.clear()  # once all messages are processed, clear flag
 
-            except Exception:
-                LOGGER.error("Unexpected error processing record; raw payload omitted")
+            except Exception as ex:
+                LOGGER.error(f"Unexpected {type(ex).__name__} in processing loop; raw payload omitted")
 
     # this is just for console testing
     async def status_loop(self) -> None:

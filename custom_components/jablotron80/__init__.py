@@ -69,7 +69,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "Could not safely load or migrate codes. Check the encryption key and code storage."
         ) from None
     cu = JA80CentralUnit(hass, config, entry.options)
-    await cu.initialize()
+    try:
+        await cu.initialize()
+    except asyncio.TimeoutError:
+        # Home Assistant tries again later, e.g. once the cable or the remote serial port is back.
+        raise ConfigEntryNotReady(f"No status received from the control panel at {cu.serial_port}") from None
 
     device_registry = dr.async_get(hass)
     device_registry.async_get_or_create(
@@ -93,6 +97,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
     # This is called when an entry/configured device is to be removed. The class
     # needs to unload itself, and remove callbacks. See the classes for further
     # details
+    # Without this, setting the entry up again (a reload) fails with "has already been setup".
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
     options_update_unsubscriber = hass.data[DOMAIN][entry.entry_id][DATA_OPTIONS_UPDATE_UNSUBSCRIBER]
     options_update_unsubscriber()
     cu = hass.data[DOMAIN][entry.entry_id][DATA_JABLOTRON]
