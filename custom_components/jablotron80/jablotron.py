@@ -691,7 +691,7 @@ class JablotronCommand:
     name: str = None
     code: str = None
     complete_prefix: str = None
-    accepted_prefix: str = None
+    accepted_prefix: Union[bytes, tuple] = None  # a tuple means "any of these"
     max_records: int = 20
     # Retry budget for the send loop: 2 retries = 3 attempts in total.
     # Deliberately LOW by default. The arm/disarm key sequences carry the access
@@ -699,11 +699,28 @@ class JablotronCommand:
     # code entries in a row (JA-80K manual, 13.2). A rejected code must therefore
     # never be hammered. Only the code-less "Details" query raises this budget.
     max_retries: int = 2
+    # #181: what a bare access code is meant to do ("set" / "unset"). It toggles set/unset, so it is never
+    # repeated once its last key has been sent. None for everything else.
+    purpose: Optional[str] = None
+
+    PURPOSE_SET = "set"
+    PURPOSE_UNSET = "unset"
+
     # #167/#168: automatic background commands that must not be sent while somebody uses a keypad.
     keypad_holdoff: bool = False
 
     def __post_init__(self) -> None:
         self._event = asyncio.Event()
+
+    def achieved(self, state_before: Optional[int], state: Optional[int]) -> bool:
+        """Whether the panel state (None = unknown) shows that this command has done its job."""
+        if state is None:
+            return False
+        disarmed = JablotronState.is_disarmed_state(state)
+        if self.purpose == self.PURPOSE_UNSET:
+            return disarmed
+        # In a split system another section may have been set before, so look for a change.
+        return self.purpose == self.PURPOSE_SET and not disarmed and state != state_before
 
     async def wait_for_confirmation(self) -> bool:
         await self._event.wait()
@@ -737,6 +754,8 @@ class JablotronConnection:
         self._lifecycle_lock = asyncio.Lock()
         self._messages = asyncio.Event()
         self.update_devices = False
+        # #181: state byte of the last status frame read, None if none came since the last key was sent
+        self._panel_state = None
         # #97: track when we last received data so a watchdog can detect a
         # silently dead connection (the HID read blocks without a timeout).
         self._last_data_time = time.monotonic()
@@ -854,10 +873,26 @@ class JablotronConnection:
         # the central-unit watchdog can mark entities unavailable when it stops.
         if records:
             self._last_data_time = time.monotonic()
+            self._note_panel_state(records)
             self._note_keypad_activity(records)
         await self._output_q.put(records)
         # self._log_detail(f"Forwarding {len(records)} records")
         self._messages.set()
+
+    def _note_panel_state(self, records: List[bytearray]) -> None:
+        for record in records:
+            if len(record) == 10 and record[0] == 0xED and record[-1] == 0xFF:
+                if JablotronMessage.check_crc(record):
+                    self._panel_state = record[1]
+
+    async def _clear_key_entry(self) -> None:
+        """Press '#' so that keys the panel already has do not become part of the next code (#181)."""
+        if not self.is_connected():
+            return
+        LOGGER.debug("clearing incomplete key entry")
+        self._note_own_keypress(0x8E)  # its echo is ours, not somebody at a keypad
+        await asyncio.to_thread(self._connection.write, self._get_cmd(JablotronKeyPress.get_key_command("#")))
+        await self.read_until_found((b"\xa0\xff", b"\xa4\xff"))
 
     def _note_own_keypress(self, key: int) -> None:
         self._own_keypresses[key] = time.monotonic()
@@ -938,6 +973,7 @@ class JablotronConnection:
                     # access code keeps the low default, so a rejected arm/disarm code is not
                     # re-sent into the panel's "10 wrong entries in a row" tamper alarm.
                     retries = send_cmd.max_retries
+                    state_before = self._panel_state
 
                     while retries >= 0 and not (accepted and confirmed):
                         if send_cmd.keypad_holdoff and self.keypad_in_use():
@@ -955,6 +991,7 @@ class JablotronConnection:
                             if send_cmd.code is not None:
                                 cmd = self._get_cmd(send_cmd.code[i].to_bytes(1, byteorder="big"))
                                 LOGGER.debug(f"Sending keypress, sequence:{i}")
+                                self._panel_state = None
                                 self._note_own_keypress(send_cmd.code[i])
                                 await asyncio.to_thread(self._connection.write, cmd)
                                 LOGGER.debug(f"keypress sent, sequence:{i}")
@@ -967,6 +1004,18 @@ class JablotronConnection:
                                 level = self._no_ack_log_level(send_cmd.name, retries)
                                 LOGGER.log(level, f"no accepted message for sequence:{i} received")
                                 accepted = False
+                                break
+
+                        if not accepted and send_cmd.purpose is not None:
+                            # #181: the panel's answer was missed. Its state tells whether the
+                            # keys did their job; only repeat them if they surely did not.
+                            all_keys_sent = i == len(send_cmd.code) - 1
+                            if not send_cmd.achieved(state_before, self._panel_state):
+                                await self._clear_key_entry()
+                            if send_cmd.achieved(state_before, self._panel_state):
+                                LOGGER.info(f"command {send_cmd} confirmed by the panel state")
+                                accepted = True
+                            elif all_keys_sent or self._panel_state is None:
                                 break
 
                         if accepted:
@@ -1006,7 +1055,7 @@ class JablotronConnection:
                         # failure, otherwise anyone awaiting wait_for_confirmation() waits
                         # forever - read_settings() does exactly that, during startup.
                         if not held_off:
-                            LOGGER.warning(f"command {send_cmd} not confirmed after all retries")
+                            LOGGER.warning(f"command {send_cmd} not confirmed")
                         send_cmd.confirm(False)
 
                     self._cmd_q.task_done()
@@ -1023,13 +1072,13 @@ class JablotronConnection:
                     self._send_cmd = None
         await self.disconnect()
 
-    async def read_until_found(self, prefix: str, max_records: int = 10) -> bool:
+    async def read_until_found(self, prefix: Union[bytes, tuple], max_records: int = 10) -> bool:
         for i in range(max_records):
             records_tmp = await self._read_data()
             await self._forward_records(records_tmp)
             for record in records_tmp:
                 LOGGER.debug(f"record:{i}:{format_log_packet(record)}")
-                if record[: len(prefix)] == prefix:
+                if record.startswith(prefix):
                     return True
         return False
 
@@ -3386,10 +3435,11 @@ class JA80CentralUnit(object):
     async def send_keypress_sequence(
         self,
         key_sequence: str,
-        accepted_prefix: bytes,
+        accepted_prefix: Union[bytes, tuple],
         complete_prefix: bytes = None,
         *,
         max_retries: int = 2,
+        purpose: str = None,
     ) -> None:
 
         value = b""
@@ -3403,13 +3453,17 @@ class JA80CentralUnit(object):
             cmd = key_sequence[i]
             value = value + JablotronKeyPress.get_key_command(cmd)
 
+        if isinstance(accepted_prefix, bytes):
+            accepted_prefix = (accepted_prefix,)
+
         await self._connection.add_command(
             JablotronCommand(
                 name=f"key sequence {name}",
                 code=value,
-                accepted_prefix=accepted_prefix + b"\xff",
+                accepted_prefix=tuple(prefix + b"\xff" for prefix in accepted_prefix),
                 complete_prefix=complete_prefix,
                 max_retries=max_retries,
+                purpose=purpose,
             )
         )
 
@@ -3429,12 +3483,19 @@ class JA80CentralUnit(object):
 
     async def arm(self, code: str, zone: str = None) -> None:
         if zone is None:
-            await self.send_keypress_sequence(code, b"\xa1")
+            # the bare code toggles set/unset (#181)
+            await self.send_keypress_sequence(code, b"\xa1", purpose=JablotronCommand.PURPOSE_SET)
         else:
+            # These can only set, so repeating them is harmless. It may even be needed: with "auto-bypass
+            # user approval" on, the panel waits for a '*' while a detector is triggered.
             await self.send_keypress_sequence({"A": "*2", "B": "*3", "C": "*1"}[zone] + code, b"\xa1")
 
     async def disarm(self, code: str, zone: str = None, *, max_retries: int = 2) -> None:
-        await self.send_keypress_sequence(code, b"\xa2", max_retries=max_retries)
+        # #181: the panel answers unsetting with two beeps (A2), or with three (A3) while it has a fault
+        # (e.g. a discharged battery) or an alarm in memory.
+        await self.send_keypress_sequence(
+            code, (b"\xa2", b"\xa3"), max_retries=max_retries, purpose=JablotronCommand.PURPOSE_UNSET
+        )
         if JablotronState.is_alarm_state(self._last_state):
             # confirm alarm
             await self.send_detail_command()
