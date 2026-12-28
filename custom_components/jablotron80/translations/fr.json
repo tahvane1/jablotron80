@@ -178,6 +178,7 @@
 			"settings_unavailable": "Impossible de lire les paramètres ! Le système est-il désarmé?"
 		},
 		"abort": {
+			"cannot_connect": "Aucune donnée reçue de la centrale. Vérifiez le port, le câble et le modèle de câble.",
 			"already_configured": "Jablotron est déjà configuré",
 			"settings_unavailable":  "Impossible de lire les paramètres ! Le système est-il désarmé?"
 		}

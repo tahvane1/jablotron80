@@ -1,4 +1,5 @@
 import queue
+import select
 import time
 import datetime
 from dataclasses import dataclass, field
@@ -38,6 +39,10 @@ OWN_KEYPRESS_ECHO_SECONDS = 2.0
 # timeout. This ONLY deactivates, never activates. 120s is ~3 worst-case cycles.
 DEVICE_STALE_TIMEOUT_SECONDS = 120
 STALE_SWEEP_INTERVAL_SECONDS = 10
+
+# How long one wait for data from the JA-82T may block its thread. Closing the device does not wake up a
+# read() that is already waiting, so without a limit the thread would be stuck as long as the panel is silent.
+HID_READ_TIMEOUT_SECONDS = 1.0
 
 
 from typing import Any, Dict, Optional, Union, Callable
@@ -1077,6 +1082,12 @@ class JablotronConnectionHID(JablotronConnection):
     def _get_cmd(self, code: bytes) -> bytes:
         return b"\x00\x02\x01" + code
 
+    @staticmethod
+    def _read_report(connection) -> bytes:
+        """Read one report, or b"" when none arrives within HID_READ_TIMEOUT_SECONDS."""
+        readable, _, _ = select.select([connection], [], [], HID_READ_TIMEOUT_SECONDS)
+        return connection.read(64) if readable else b""
+
     async def _read_data(self, max_package_sections: int = 30) -> List[bytearray]:
         read_buffer = []
         ret_val = []
@@ -1091,10 +1102,11 @@ class JablotronConnectionHID(JablotronConnection):
             data = b""
             while data == b"":
                 try:
-                    data = await asyncio.to_thread(self._connection.read, 64)
-                except (OSError, AttributeError, ValueError):
+                    data = await asyncio.to_thread(self._read_report, self._connection)
+                except (OSError, AttributeError, ValueError, TypeError):
                     # #165: None.read -> AttributeError; a closed underlying file ->
-                    # ValueError "I/O operation on closed file". Both occur on a
+                    # ValueError "I/O operation on closed file"; select() on None ->
+                    # TypeError. They occur on a
                     # concurrent disconnect/shutdown - bail cleanly and reconnect.
                     await self.reconnect()
                     return []
@@ -1667,6 +1679,8 @@ class JA80CentralUnit(object):
     # checks at the (shorter) interval below.
     CONNECTION_DATA_TIMEOUT_SECONDS = 30
     CONNECTION_WATCHDOG_INTERVAL_SECONDS = 10
+    # How long initialize() waits for the first status of the panel.
+    INITIAL_STATE_TIMEOUT_SECONDS = 20
 
     def _create_led(self, id_: int, name: str, type: str) -> JablotronLed:
         led = JablotronLed(id_)
@@ -1773,6 +1787,8 @@ class JA80CentralUnit(object):
         self._mode = None
 
         self._stop = asyncio.Event()
+        self._tasks = []  # background tasks started by initialize()
+        self._unsub_stop_listener = None
         self._havestate = asyncio.Event()  # has the first state message been received
 
         if CONFIGURATION_CENTRAL_SETTINGS in config:
@@ -1870,6 +1886,10 @@ class JA80CentralUnit(object):
                 await self._refresh_all_entities()
 
     async def initialize(self) -> None:
+        """Connect and wait for the panel's first status.
+
+        Raises TimeoutError if none arrives. Nothing is left running then.
+        """
         global _loop
 
         async def shutdown_event(_):
@@ -1878,14 +1898,23 @@ class JA80CentralUnit(object):
         LOGGER.info("initializing")
         await self._connection.connect()
         if not self._hass is None:
-            self._hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, shutdown_event)
-        _loop = asyncio.get_event_loop()
-        _loop.create_task(self.processing_loop())
-        asyncio.create_task(self._connection.read_send_packet_loop())
-        asyncio.create_task(self._connection_watchdog())
-        # #153 follow-up: ack-independent safety-net sweep for stale detectors.
-        asyncio.create_task(self._stale_device_sweep_loop())
-        await asyncio.wait_for(self._havestate.wait(), 20)
+            self._unsub_stop_listener = self._hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, shutdown_event)
+        _loop = asyncio.get_running_loop()
+        self._tasks = [
+            asyncio.create_task(coroutine)
+            for coroutine in (
+                self.processing_loop(),
+                self._connection.read_send_packet_loop(),
+                self._connection_watchdog(),
+                # #153 follow-up: ack-independent safety-net sweep for stale detectors.
+                self._stale_device_sweep_loop(),
+            )
+        ]
+        try:
+            await asyncio.wait_for(self._havestate.wait(), self.INITIAL_STATE_TIMEOUT_SECONDS)
+        except BaseException:  # also when the setup is cancelled
+            await self.shutdown()
+            raise
         LOGGER.info(f"initialization done.")
 
     def is_code_required_for_arm(self) -> bool:
@@ -3363,7 +3392,16 @@ class JA80CentralUnit(object):
     async def shutdown(self) -> None:
         self._connection.shutdown()
         self._stop.set()
+        if self._unsub_stop_listener is not None:
+            self._unsub_stop_listener()
+            self._unsub_stop_listener = None
+        # Close the port first: a port that is just being opened is closed by reconnect() itself.
         await self._connection.disconnect()
+        # The loops only look at _stop between two waits (one of them has no timeout), so end them here.
+        tasks, self._tasks = self._tasks, []
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def arm(self, code: str, zone: str = None) -> None:
         if zone is None:

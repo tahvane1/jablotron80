@@ -96,13 +96,19 @@ class Jablotron80ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 CONFIGURATION_NUMBER_OF_WIRED_DEVICES: user_input[CONFIGURATION_NUMBER_OF_WIRED_DEVICES],
             }
             cu = JA80CentralUnit(None, self._config, None)
-            await cu.initialize()
-            result = await cu.read_settings()
+            try:
+                await cu.initialize()
+            except asyncio.TimeoutError:
+                LOGGER.error("No status received from the control panel")
+                return self.async_abort(reason="cannot_connect")
+            try:
+                result = await cu.read_settings()
+            finally:
+                await cu.shutdown()
             self._config[CONFIGURATION_CENTRAL_SETTINGS] = {
                 DEVICE_CONFIGURATION_REQUIRE_CODE_TO_ARM: cu.is_code_required_for_arm(),
                 DEVICE_CONFIGURATION_SYSTEM_MODE: cu.mode,
             }
-            await cu.shutdown()
 
             if result:
                 self._devices = cu.devices
