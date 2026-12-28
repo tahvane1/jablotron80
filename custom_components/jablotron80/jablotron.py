@@ -20,6 +20,15 @@ _loop = None  # global variable to store event loop
 # integration recovers automatically once the device returns.
 RECONNECT_BACKOFF_SECONDS = 5
 
+# #167/#168: the automatic detector query presses '?' (ESC) on the shared bus, which cancels whatever a
+# person is typing on a keypad (a code, an arm/bypass sequence). Key presses (0x80-0x8F) and the panel's
+# keypad beeps (0xA0-0xAF) that we did not cause ourselves mean somebody is using a keypad, so no
+# automatic query is started or sent until the bus has been free of them for this long.
+KEYPAD_HOLDOFF_SECONDS = 10.0
+# For this long after one of our own key presses, a frame with that same key is taken as its echo and a
+# beep as the panel's answer to it. Any other key is somebody else's, however recently we wrote.
+OWN_KEYPRESS_ECHO_SECONDS = 2.0
+
 # Time-based, ack-independent staleness sweep (issue #153 follow-up). With many
 # detectors open at once the "?" detail-query response can overflow and never get
 # acked, so the query-gated _update_device() never runs and a detector the panel
@@ -684,6 +693,8 @@ class JablotronCommand:
     # code entries in a row (JA-80K manual, 13.2). A rejected code must therefore
     # never be hammered. Only the code-less "Details" query raises this budget.
     max_retries: int = 2
+    # #167/#168: automatic background commands that must not be sent while somebody uses a keypad.
+    keypad_holdoff: bool = False
 
     def __post_init__(self) -> None:
         self._event = asyncio.Event()
@@ -723,6 +734,9 @@ class JablotronConnection:
         # #97: track when we last received data so a watchdog can detect a
         # silently dead connection (the HID read blocks without a timeout).
         self._last_data_time = time.monotonic()
+        # #167/#168: keypad activity by somebody else, and our own key presses (to tell them apart).
+        self._last_keypad_activity = float("-inf")
+        self._own_keypresses = {}  # key byte -> time we last sent it
         # #153/#167 (heifisch): de-duplicate the repeated detail query so it
         # doesn't pile up behind itself and block disarm.
         self._cmd_list = []
@@ -731,6 +745,14 @@ class JablotronConnection:
     @property
     def seconds_since_last_data(self) -> float:
         return time.monotonic() - self._last_data_time
+
+    @property
+    def seconds_since_keypad_activity(self) -> float:
+        """Seconds since a key press or keypad beep on the bus that was not caused by us."""
+        return time.monotonic() - self._last_keypad_activity
+
+    def keypad_in_use(self) -> bool:
+        return self.seconds_since_keypad_activity < KEYPAD_HOLDOFF_SECONDS
 
     def get_record(self) -> List[bytearray]:
         records = []
@@ -826,9 +848,30 @@ class JablotronConnection:
         # the central-unit watchdog can mark entities unavailable when it stops.
         if records:
             self._last_data_time = time.monotonic()
+            self._note_keypad_activity(records)
         await self._output_q.put(records)
         # self._log_detail(f"Forwarding {len(records)} records")
         self._messages.set()
+
+    def _note_own_keypress(self, key: int) -> None:
+        self._own_keypresses[key] = time.monotonic()
+
+    def _note_keypad_activity(self, records: List[bytearray]) -> None:
+        # The detector query can repeat faster than OWN_KEYPRESS_ECHO_SECONDS (#214: every ~1.3 s), so
+        # "we wrote recently" alone must not hide other keys: compare with the keys we really sent.
+        now = time.monotonic()
+        own_keys = {
+            key for key, sent in self._own_keypresses.items() if now - sent < OWN_KEYPRESS_ECHO_SECONDS
+        }
+        for record in records:
+            if not record:
+                continue
+            foreign_key = 0x80 <= record[0] <= 0x8F and record[0] not in own_keys
+            # a beep does not say whose key it answers
+            foreign_beep = 0xA0 <= record[0] <= 0xAF and not own_keys
+            if foreign_key or foreign_beep:
+                self._last_keypad_activity = now
+                return
 
     def _log_detail(self, log: str):
         if verbose_connection_logging:
@@ -880,6 +923,7 @@ class JablotronConnection:
                 if send_cmd is not None:
                     accepted = False
                     confirmed = False
+                    held_off = False
                     # Per-command retry budget (see JablotronCommand.max_retries).
                     # The code-less "Details" query raises it: the panel answers each press
                     # with A0 while it shows the next item of the keypad status list and with
@@ -890,6 +934,13 @@ class JablotronConnection:
                     retries = send_cmd.max_retries
 
                     while retries >= 0 and not (accepted and confirmed):
+                        if send_cmd.keypad_holdoff and self.keypad_in_use():
+                            # Somebody started typing after this was queued, or while it walks a
+                            # long status list: stop pressing '?', the next trigger re-queries.
+                            LOGGER.debug(f"{send_cmd} dropped, a keypad is in use")
+                            held_off = True
+                            break
+
                         for i in range(len(send_cmd.code)):
                             accepted_prefix = (
                                 send_cmd.accepted_prefix if i == len(send_cmd.code) - 1 else b"\xa0\xff"
@@ -898,6 +949,7 @@ class JablotronConnection:
                             if send_cmd.code is not None:
                                 cmd = self._get_cmd(send_cmd.code[i].to_bytes(1, byteorder="big"))
                                 LOGGER.debug(f"Sending keypress, sequence:{i}")
+                                self._note_own_keypress(send_cmd.code[i])
                                 await asyncio.to_thread(self._connection.write, cmd)
                                 LOGGER.debug(f"keypress sent, sequence:{i}")
 
@@ -947,7 +999,8 @@ class JablotronConnection:
                         # Budget exhausted without the command ever succeeding. Report the
                         # failure, otherwise anyone awaiting wait_for_confirmation() waits
                         # forever - read_settings() does exactly that, during startup.
-                        LOGGER.warning(f"command {send_cmd} not confirmed after all retries")
+                        if not held_off:
+                            LOGGER.warning(f"command {send_cmd} not confirmed after all retries")
                         send_cmd.confirm(False)
 
                     self._cmd_q.task_done()
@@ -2585,8 +2638,11 @@ class JA80CentralUnit(object):
             DEFAULT_CONFIGURATION_QUERY_DETECTOR_ACTIVITY,
         ):
             return
+        if not manual and self._connection.keypad_in_use():
+            LOGGER.debug("Detector query held off, a keypad is in use")
+            return
         if not self._device_query_pending:
-            await self.send_detail_command()
+            await self.send_detail_command(keypad_holdoff=not manual)
 
     def _confirm_device_query(self) -> None:
         self._device_query_pending = False
@@ -3217,12 +3273,13 @@ class JA80CentralUnit(object):
         await self._connection.add_command(command)
         return await command.wait_for_confirmation()
 
-    async def send_detail_command(self) -> None:
+    async def send_detail_command(self, keypad_holdoff: bool = False) -> None:
         await self._connection.add_command(
             JablotronCommand(
                 name="Details",
                 code=b"\x8e",
                 accepted_prefix=b"\xa4\xff",
+                keypad_holdoff=keypad_holdoff,
                 # #153: each press shows the next status-list item (answered A0); only the
                 # press that ends the list is answered A4. 10 retries = up to 11 presses, so
                 # a list of 11 or more items is never finished in one query.
