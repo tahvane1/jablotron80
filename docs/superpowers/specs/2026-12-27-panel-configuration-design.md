@@ -1,6 +1,6 @@
 # Configuring the JA-80 control panel from Home Assistant
 
-Status: **proposal, waiting for approval**. No code is written yet and nothing here has been tried on a panel.
+Status: **approved 2026-12-29**. Phase 0 is done. Nothing here has been tried on a panel yet.
 
 ## 1. Goal
 
@@ -219,8 +219,9 @@ Phase numbers refer to section 8. "Mode": M = maintenance, S = service, – = di
 | Audible 24-hour alarm | `696x` | `E6 06 09 06` | S | M R | 3 |
 
 The meaning of each read record is derived from the numbering. One comment in today's code disagrees: it calls `E6 03 06`
-"reset enabled", while the numbering makes it the siren chirp (`36x`). Trial T1 compares every record with what the
-keypad or OLink shows.
+"reset enabled", while the numbering and OLink's own table make it the siren chirp (`36x`). Record `E6 02 09` is not a
+setting to change: OLink names it "Number of wired inputs". Trial T1 compares every record with what the keypad or OLink
+shows.
 
 ### 6.2 Clock, schedule and daily functions
 
@@ -341,9 +342,9 @@ when that applies, so T5b runs only after T5a has saved every text.
 
 If T5b fails, recording OLink itself while it writes one text would settle the format.
 
-## 10. Decisions to confirm
+## 10. Decisions (confirmed 2026-12-29)
 
 1. Changing the master and service codes stays on the keypad.
 2. The system split and the communicators are left out for now.
 3. Configuration is available on the admin page only, not to automations.
-4. Texts come in phase 5, unless they matter more than settings. They do not depend on phases 2–4 and can be moved first.
+4. Texts come in phase 5. They do not depend on phases 2–4, so they can still be moved.
