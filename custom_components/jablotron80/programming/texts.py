@@ -19,7 +19,7 @@ Bytes from 0x80 have a meaning on the bus, so a character outside ASCII takes tw
     U+0080 - U+03FF   0x10 + bits 7-9, then bits 0-6
     from U+0400       0x18 + bits 14-15, then bits 7-13, then bits 0-6
 
-OLink sends the texts of all its languages like this, Cyrillic included. No keypad was seen to show them yet.
+OLink sends the texts of all its languages like this, Cyrillic included. A real keypad showed Cyrillic letters correctly.
 
 The number of a text is group x 100 + position: 5 is the name of device 5, 307 that of user 7.
 """

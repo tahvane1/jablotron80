@@ -117,8 +117,8 @@ To change texts, edit them and press **Write texts to panel**. **Use the names o
 devices and users that Home Assistant has, in capital letters. Latin letters lose their accents there.
 
 - Read the texts and download a backup first. Writing is new, and texts can get lost.
-- A text has up to 16 characters, or as many as the old one. Cyrillic, Greek and accented letters
-  are sent the way OLink does it, but this was not tried yet, and a keypad shows only the letters that it has. Try one text first.
+- A text has up to 16 characters, or as many as the old one. Cyrillic letters worked on a real keypad.
+  Greek and accented letters are sent in the same way but were not tried yet. A keypad may not have all letters, so try one text first.
 - The panel goes into service mode, so it must be disarmed, and the service code must be known (see above).
 - Every text is sent once. The page then reads all texts and shows which ones were saved, and which others changed too.
 - A keypad copies the texts while the panel sends them, and only when it is awake. If it still shows the old text, open its
