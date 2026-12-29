@@ -21,6 +21,8 @@ def short_waits(monkeypatch):
         "DUMP_TIMEOUT": 2.0,
         "LEAVE_TIMEOUT": 0.3,
         "POLL_INTERVAL": 0.005,
+        "SEQUENCE_TIMEOUT": 5.0,
+        "QUIET_TIME": 0.05,
     }.items():
         monkeypatch.setattr(session, name, value)
 

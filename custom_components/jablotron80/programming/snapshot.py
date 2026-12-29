@@ -72,6 +72,7 @@ class PanelSnapshot:
         self.devices: Dict[int, DeviceSetup] = {}
         self.codes: Dict[int, CodeSetup] = {}
         self.wired_inputs: Optional[int] = None
+        self.clock: Optional[datetime] = None  # the panel's local time, without a time zone
         self.unrecognised: List[str] = []
         self.complete = asyncio.Event()
         self.read_at: Optional[datetime] = None
@@ -104,6 +105,13 @@ class PanelSnapshot:
 
     def _parse(self, body: bytes) -> bool:
         kind = body[1]
+        if kind == 0x04:
+            # hh mm DD MM YY, the same digits that set the clock. It is the last record of the dump.
+            if len(body) != 12:
+                return False
+            hour, minute, day, month, year = (_number(body[index : index + 2]) for index in range(2, 12, 2))
+            self.clock = datetime(2000 + year, month, day, hour, minute)
+            return True
         if kind == 0x02 and body[2] == 0x09:
             self.wired_inputs = _number(body[3:5])
             return True

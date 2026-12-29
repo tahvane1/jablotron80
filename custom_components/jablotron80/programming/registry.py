@@ -5,7 +5,7 @@ record is "20". The panel reports the settings under the same numbers.
 """
 
 from dataclasses import dataclass, field
-from typing import Mapping, Optional
+from typing import Dict, Mapping, Optional
 
 ON_OFF = {0: "Off", 1: "On"}
 _BOTH_MODES = {7: "Switched on and off", 8: "2-second pulse"}
@@ -54,6 +54,10 @@ SCHEDULE_ACTIONS = {
     5: "Disarm A",
     6: "Disarm B",
 }
+# Partial arming: B includes A, and sections cannot be disarmed one by one.
+_SCHEDULE_ACTIONS_PARTIAL = {**SCHEDULE_ACTIONS, 4: "Arm A and B", 5: "Disarm all", 6: "Disarm all"}
+# actions to choose from, by system split
+_SCHEDULE_CHOICES = {0: (0, 1, 2), 1: (0, 1, 2, 3, 4), 2: tuple(SCHEDULE_ACTIONS)}
 _SECTIONS = {1: "A", 2: "B", 3: "C"}
 _OUTPUTS = {1: "PGX", 2: "PGY", 3: "PGX and PGY"}
 
@@ -146,6 +150,15 @@ def value_text(record: str, value: int, settings: Mapping[str, int]) -> Optional
             return {**_OUTPUT_SPLIT, **_OUTPUT_SPLIT_OWN[record]}.get(value)
         return None
     return SETTINGS[record].options.get(value)
+
+
+def schedule_action_text(action: int, split: Optional[int]) -> Optional[str]:
+    return (_SCHEDULE_ACTIONS_PARTIAL if split in (0, 1) else SCHEDULE_ACTIONS).get(action)
+
+
+def schedule_choices(split: Optional[int]) -> Dict[int, str]:
+    """Actions that make sense with this system split. None are offered while the split is unknown."""
+    return {action: schedule_action_text(action, split) for action in _SCHEDULE_CHOICES.get(split, ())}
 
 
 def section_text(reaction: int, section: int) -> Optional[str]:

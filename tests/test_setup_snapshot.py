@@ -1,5 +1,7 @@
 """The settings dump (E6 records) of the control panel, and that no code survives parsing it."""
 
+from datetime import datetime
+
 import pytest
 
 from custom_components.jablotron80.jablotron import JablotronMessage
@@ -97,4 +99,16 @@ def test_unknown_record_is_kept_for_the_trial_and_e604_ends_the_dump():
     snapshot = fed(rec(0xE6, 6, 7, 1, 4), rec(0xED, 0x40, 0, 0, 0x30, 0, 0, 0))
     assert snapshot.unrecognised == ["e6 06 07 01 04"] and not snapshot.complete.is_set()
     snapshot.feed(rec(0xE6, 4, 2, 0, 1, 0, 1, 4, 1, 1, 2, 0))
-    assert snapshot.complete.is_set() and len(snapshot.unrecognised) == 2
+    assert snapshot.complete.is_set() and len(snapshot.unrecognised) == 1
+
+
+def test_last_record_is_the_clock():
+    # recorded from real panels, a few minutes apart
+    for record, minute in (("e60402000100010401010200", 10), ("e60402000107010401010200", 17)):
+        body = bytes.fromhex(record)
+        assert fed(rec(*body)).clock == datetime(2020, 11, 14, 20, minute)
+
+
+def test_impossible_clock_is_unrecognised_but_still_ends_the_dump():
+    snapshot = fed(rec(0xE6, 4, 9, 9, 1, 0, 1, 4, 1, 1, 2, 0))
+    assert snapshot.clock is None and snapshot.complete.is_set() and len(snapshot.unrecognised) == 1

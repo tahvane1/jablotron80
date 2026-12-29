@@ -20,10 +20,16 @@ from custom_components.jablotron80.const import (
 )
 from custom_components.jablotron80.jablotronHA import JablotronEntity
 from custom_components.jablotron80.programming.registry import SETTINGS
+import custom_components.jablotron80.programming.session as session
 from custom_components.jablotron80.programming.session import PanelSetup, SetupError
 from custom_components.jablotron80.programming.view import describe
 from setup_panel_sim import DEFAULT_DUMP, DISARMED, MAINTENANCE, SimulatedPanel, build_unit, rec, running_unit
 from test_setup_snapshot import fed
+
+
+@pytest.fixture(autouse=True)
+def short_waits(monkeypatch):
+    monkeypatch.setattr(session, "QUIET_TIME", 0.05)
 
 
 @pytest.fixture
@@ -93,7 +99,7 @@ def test_both_commands_require_admin_and_are_registered_once(api):
     hass = _hass()
     api.async_setup_api(hass)
     api.async_setup_api(hass)
-    assert api.stub.registered == [api.ws_get, api.ws_read]
+    assert api.stub.registered == [api.ws_get, api.ws_read, api.ws_set_clock, api.ws_set_schedule]
     assert all(function.admin for function in api.stub.registered)
 
 
@@ -144,7 +150,10 @@ def test_read_returns_described_values_without_pins(api):
         "note": None,
     }
     assert snapshot["wired_inputs"] == 4
-    assert snapshot["schedule"] == [{"slot": 2, "action": "Arm all", "time": "22:30"}]
+    assert snapshot["schedule"][2] == {"slot": 2, "value": 1, "action": "Arm all", "time": "22:30"}
+    assert len(snapshot["schedule"]) == 10 and snapshot["schedule"][0]["value"] == 0
+    assert [item["value"] for item in snapshot["schedule_choices"]] == [0, 1, 2]
+    assert snapshot["clock"] == "2020-11-14T20:10" and snapshot["clock_minutes_off"] < -1000000
     assert [device["id"] for device in snapshot["devices"]] == [1, 2, 3, 4, 5]
     assert snapshot["devices"][4]["serial"] == "04743821" and snapshot["devices"][4]["model"] == "JA-81F"
     (code,) = snapshot["codes"]
@@ -203,7 +212,7 @@ def test_lost_records_are_reported_instead_of_looking_empty():
     )
     assert lost["missing"] == {"schedule": [2], "devices": [2, 5], "codes": [7]}
     assert [item["id"] for item in lost["devices"]] == [1, 3, 4], "nobody knows whether 2 is wired"
-    assert lost["codes"] == [] and lost["schedule"] == []
+    assert lost["codes"] == [] and 2 not in [item["slot"] for item in lost["schedule"]]
 
 
 def test_wireless_device_at_a_wired_address_is_not_called_wired():
@@ -230,8 +239,59 @@ def test_unexpected_error_is_not_shown_or_logged_in_full(api, caplog):
     caplog.set_level(logging.DEBUG)
     hass = _hass(a=_runtime(read=AsyncMock(side_effect=RuntimeError("keys *01234"))))
     error = _call(api.ws_read, hass, type="jablotron80/setup/read", entry_id="a").error
-    assert error == ("operation_failed", "Reading failed.")
+    assert error[0] == "operation_failed"
     assert "1234" not in caplog.text and "RuntimeError" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "split, action, text", [(0, 5, "Disarm all"), (1, 4, "Arm A and B"), (2, 4, "Arm B"), (2, 5, "Disarm A")]
+)
+def test_schedule_action_depends_on_the_system_split(split, action, text):
+    described = describe(build_unit(), fed(rec(0xE6, 6, 6, split), rec(0xE6, 6, 4, 0, action, 2, 2, 3, 0)))
+    assert described["schedule"][0]["action"] == text
+
+
+def test_no_actions_are_offered_while_the_split_is_unknown():
+    assert describe(build_unit(), fed(rec(0xE6, 6, 4, 0, 1, 2, 2, 3, 0)))["schedule_choices"] == []
+
+
+def test_set_clock_and_schedule_over_the_api(api):
+    async def scenario():
+        panel = SimulatedPanel()
+        async with running_unit(panel) as unit:
+            hass = _hass(a={DATA_JABLOTRON: unit, DATA_PANEL_SETUP: PanelSetup(unit, lambda: None)})
+
+            async def call(function, **message):
+                await function(hass, connection := Connection(), {"id": 1, "entry_id": "a", **message})
+                return connection
+
+            clock = (await call(api.ws_set_clock)).result
+            assert clock["results"] == {"clock": "saved"} and clock["problem"] is None
+            assert abs(clock["snapshot"]["clock_minutes_off"]) <= 1
+            slot = {"slot": 4, "action": 2, "hour": 6, "minute": 5}
+            stale = await call(api.ws_set_schedule, read_at="2020-01-01T00:00:00+00:00", slots=[slot])
+            assert stale.error[0] == "outdated"
+            read_at = clock["snapshot"]["read_at"]
+            wrong = await call(api.ws_set_schedule, read_at=read_at, slots=[{**slot, "action": 3}])
+            assert wrong.error[0] == "not_offered", "the simulated system is not split"
+            done = (await call(api.ws_set_schedule, read_at=read_at, slots=[slot])).result
+            assert done["results"] == {"4": "saved"}
+            assert done["snapshot"]["schedule"][4]["time"] == "06:05"
+            assert [keys[0] for keys in panel.programmed] == ["4", "6"] and panel.programmed[1] == "64420605"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "change", [{"slot": 10}, {"slot": -1}, {"action": -1}, {"hour": 24}, {"minute": 60}, {"minute": "5"}, {"x": 1}]
+)
+def test_impossible_slots_are_rejected_before_anything_is_sent(api, change):
+    slot = {"slot": 4, "action": 2, "hour": 6, "minute": 5, **change}
+    message = {"id": 1, "type": "jablotron80/setup/set_schedule", "entry_id": "a", "read_at": "x"}
+    with pytest.raises(vol.Invalid):
+        api.ws_set_schedule.schema({**message, "slots": [slot]})
+    with pytest.raises(vol.Invalid):
+        api.ws_set_schedule.schema({**message, "slots": []})
 
 
 def test_unknown_entry(api):

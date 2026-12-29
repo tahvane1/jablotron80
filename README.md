@@ -462,7 +462,8 @@ is not needed. This change does not alter the panel's own detector or alarm oper
 
 ### Alarm panel setup
 
-Administrators can read the settings, schedule, devices and user codes stored in the control panel: open the device
+Administrators can read the settings, schedule, devices and user codes stored in the control panel, and change its clock
+and schedule: open the device
 **JA-80K** and press **Visit**, or follow the link at the top of the integration's options. See [PANEL-SETUP.md](PANEL-SETUP.md).
 
 ### Account-scoped disarm codes

@@ -4,7 +4,7 @@ from typing import Any, Dict, Optional
 
 from ..const import CONFIGURATION_REQUIRE_CODE_TO_ARM
 from ..jablotron import JA80CentralUnit
-from .registry import REACTIONS, SCHEDULE_ACTIONS, SETTINGS, section_text, value_text
+from .registry import REACTIONS, SETTINGS, schedule_action_text, schedule_choices, section_text, value_text
 from .snapshot import MAX_POSITION, SCHEDULE_SLOTS, CodeSetup, DeviceSetup, PanelSnapshot
 
 
@@ -86,18 +86,23 @@ def describe(cu: JA80CentralUnit, snapshot: PanelSnapshot) -> Dict[str, Any]:
         "codes": [n for n in positions if snapshot.codes.get(n, CodeSetup()).has_code is None],
     }
 
+    split = snapshot.settings.get("66")
     return {
+        "clock": snapshot.clock.isoformat(timespec="minutes") if snapshot.clock else None,
+        "schedule_choices": [
+            {"value": value, "text": text} for value, text in schedule_choices(split).items()
+        ],
         "read_at": snapshot.read_at.isoformat() if snapshot.read_at else None,
         "wired_inputs": snapshot.wired_inputs,
         "settings": settings,
         "schedule": [
             {
                 "slot": slot,
-                "action": _known(SCHEDULE_ACTIONS.get(item.action), item.action),
+                "value": item.action,
+                "action": _known(schedule_action_text(item.action, split), item.action),
                 "time": f"{item.hour:02d}:{item.minute:02d}",
             }
             for slot, item in sorted(snapshot.schedule.items())
-            if item.action != 0
         ],
         "devices": devices,
         "codes": codes,

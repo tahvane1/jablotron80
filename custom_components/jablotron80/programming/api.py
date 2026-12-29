@@ -5,9 +5,12 @@ import logging
 import voluptuous as vol
 
 from homeassistant.components import websocket_api
+from homeassistant.util import dt as dt_util
 
 from ..const import CONFIGURATION_SERIAL_PORT, DATA_JABLOTRON, DATA_PANEL_SETUP, DOMAIN
-from .session import SetupError
+from .registry import schedule_choices
+from .session import ApplyResult, SetupError
+from .snapshot import SCHEDULE_SLOTS, ScheduleSlot
 from .view import describe
 
 LOGGER = logging.getLogger(__package__)
@@ -42,7 +45,14 @@ def _titles(panels):
 
 def _snapshot(runtime):
     snapshot = runtime[DATA_PANEL_SETUP].snapshot
-    return None if snapshot is None else describe(runtime[DATA_JABLOTRON], snapshot)
+    if snapshot is None:
+        return None
+    described = describe(runtime[DATA_JABLOTRON], snapshot)
+    described["clock_minutes_off"] = None
+    if snapshot.clock is not None:
+        local = dt_util.as_local(snapshot.read_at).replace(tzinfo=None)
+        described["clock_minutes_off"] = round((snapshot.clock - local).total_seconds() / 60)
+    return described
 
 
 def _not_found(connection, msg):
@@ -78,23 +88,87 @@ async def ws_get(hass, connection, msg):
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_read(hass, connection, msg):
+    async def read(runtime):
+        await runtime[DATA_PANEL_SETUP].read()
+        return {"snapshot": _snapshot(runtime)}
+
+    await _run(hass, connection, msg, read)
+
+
+async def _run(hass, connection, msg, work):
     panel = _panels(hass).get(msg["entry_id"])
     if panel is None:
         _not_found(connection, msg)
         return
     runtime = panel[1]
     try:
-        await runtime[DATA_PANEL_SETUP].read()
-        result = {"snapshot": _snapshot(runtime)}
+        result = await work(runtime)
     except SetupError as err:
         connection.send_error(msg["id"], err.code, str(err))
         return
     except Exception as err:
         # Only the type: the text may contain bus data.
-        LOGGER.error(f"Unexpected {type(err).__name__} while reading the panel's settings")
-        connection.send_error(msg["id"], "operation_failed", "Reading failed.")
+        LOGGER.error(f"Unexpected {type(err).__name__} while using the panel's settings")
+        connection.send_error(
+            msg["id"], "operation_failed", "This did not work. The log shows the type of the error."
+        )
         return
     connection.send_result(msg["id"], result)
+
+
+def _applied(runtime, applied: ApplyResult):
+    return {
+        "results": applied.results,
+        "problem": None if applied.problem is None else str(applied.problem),
+        "snapshot": _snapshot(runtime),
+    }
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "jablotron80/setup/set_clock", vol.Required("entry_id"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_set_clock(hass, connection, msg):
+    async def set_clock(runtime):
+        return _applied(runtime, await runtime[DATA_PANEL_SETUP].set_clock(dt_util.now))
+
+    await _run(hass, connection, msg, set_clock)
+
+
+_number = vol.All(int, vol.Range(min=0))
+_SLOT = vol.Schema(
+    {
+        vol.Required("slot"): vol.All(_number, vol.Range(max=SCHEDULE_SLOTS - 1)),
+        vol.Required("action"): _number,
+        vol.Required("hour"): vol.All(_number, vol.Range(max=23)),
+        vol.Required("minute"): vol.All(_number, vol.Range(max=59)),
+    }
+)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "jablotron80/setup/set_schedule",
+        vol.Required("entry_id"): str,
+        vol.Required("read_at"): str,
+        vol.Required("slots"): vol.All([_SLOT], vol.Length(min=1, max=SCHEDULE_SLOTS)),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_set_schedule(hass, connection, msg):
+    async def set_schedule(runtime):
+        setup = runtime[DATA_PANEL_SETUP]
+        choices = schedule_choices(setup.snapshot and setup.snapshot.settings.get("66"))
+        if any(item["action"] not in choices for item in msg["slots"]):
+            raise SetupError("not_offered")
+        slots = {
+            item["slot"]: ScheduleSlot(item["action"], item["hour"], item["minute"]) for item in msg["slots"]
+        }
+        return _applied(runtime, await setup.set_schedule(slots, msg["read_at"]))
+
+    await _run(hass, connection, msg, set_schedule)
 
 
 def async_setup_api(hass) -> None:
@@ -104,3 +178,5 @@ def async_setup_api(hass) -> None:
     data[_DATA_READY] = True
     websocket_api.async_register_command(hass, ws_get)
     websocket_api.async_register_command(hass, ws_read)
+    websocket_api.async_register_command(hass, ws_set_clock)
+    websocket_api.async_register_command(hass, ws_set_schedule)

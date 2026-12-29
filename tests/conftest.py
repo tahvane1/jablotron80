@@ -16,6 +16,7 @@ We also put the repo root on ``sys.path`` so that
 """
 
 import asyncio
+import datetime
 import enum
 import os
 import sys
@@ -106,6 +107,17 @@ def _install_homeassistant_stubs() -> None:
     ha_comp_binary = _platform_module("binary_sensor", "binary_sensor")
     ha_comp_sensor = _platform_module("sensor", "sensor")
     ha_comp_button = _platform_module("button", "button")
+
+    # homeassistant.util.dt: the tests run in one fixed time zone
+    ha_util = types.ModuleType("homeassistant.util")
+    ha_util.__path__ = []
+    ha_dt = types.ModuleType("homeassistant.util.dt")
+    ha_dt.DEFAULT_TIME_ZONE = datetime.timezone(datetime.timedelta(hours=2))
+    ha_dt.now = lambda: datetime.datetime.now(ha_dt.DEFAULT_TIME_ZONE)
+    ha_dt.as_local = lambda value: value.astimezone(ha_dt.DEFAULT_TIME_ZONE)
+    ha_util.dt = ha_dt
+    sys.modules.setdefault("homeassistant.util", ha_util)
+    sys.modules.setdefault("homeassistant.util.dt", ha_dt)
 
     # homeassistant.helpers with device_registry and config_validation.
     ha_helpers = types.ModuleType("homeassistant.helpers")

@@ -39,7 +39,9 @@ const SNAPSHOT = {
     {record: '21', group: 'Delays and alarm', name: 'Entrance delay', value: null, text: null},
     {record: '30', group: 'Arming', name: 'Arm without a code', value: 7, text: null},
   ],
-  schedule: [{slot: 2, action: 'Arm all', time: '22:30'}],
+  clock: '2026-01-02T18:44', clock_minutes_off: -519618,
+  schedule_choices: [{value: 0, text: 'Nothing'}, {value: 1, text: 'Arm all'}, {value: 2, text: 'Disarm all'}],
+  schedule: [{slot: 1, value: 0, action: 'Nothing', time: '00:00'}, {slot: 2, value: 1, action: 'Arm all', time: '22:30'}],
   devices: [{id: 5, name: '<img src=x>', model: 'JA-81F', serial: '04743821', reaction: 'Natural', section: 'C'}],
   codes: [{id: 7, name: 'Anna', has_code: true, has_card: false, reaction: null, section: 'A'}],
   unrecognised: ['e6 04 02'], missing: {schedule: [], devices: [], codes: []},
@@ -66,7 +68,7 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   assert.equal(hass.calls.length, 1);
   assert.match(page.text(), /Alarm panel setup/);
   assert.match(page.text(), /Nothing has been read yet/);
-  assert.equal(page.button('Schedule'), undefined);
+  assert.equal(page.button('Clock and schedule'), undefined);
   assert.equal(page.shadowRoot.all(node => node.tag === 'select').length, 0, 'one panel needs no selector');
 
   // a declined question sends nothing
@@ -89,7 +91,8 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   assert.match(page.text(), /Delays and alarm/); assert.match(page.text(), /Exit delay 30 s +Told by Home Assistant/);
   assert.match(page.text(), /Entrance delay Not received/); assert.match(page.text(), /Arm without a code Unknown \(7\)/);
   assert.match(page.text(), /have not been checked against a real panel/);
-  page.button('Schedule').click(); assert.match(page.text(), /Arm all 22:30/); assert.equal(page.button('Schedule').focused, true);
+  page.button('Clock and schedule').click(); assert.equal(page.button('Clock and schedule').focused, true);
+  assert.match(page.text(), /2026-01-02 18:44, 360 d 20 h 18 min behind/);
   page.button('Devices').click();
   assert.match(page.text(), /Number of wired inputs: +14/);
   assert.match(page.text(), /<img src=x>/); assert.equal(page.shadowRoot.all(node => node.tag === 'img').length, 0);
@@ -107,17 +110,58 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   page.button('Read from panel').click(); await pause();
   assert.match(page.text(), /Connection to Home Assistant was lost/); assert.doesNotMatch(page.text(), /Disarm the whole/);
 
+  // changing the schedule
+  const answers = [];
+  hass = hassWith({get: get({snapshot: SNAPSHOT}), set_schedule: async () => { const next = answers.shift(); if (next.code) throw next; return next; },
+    set_clock: async () => ({results: {clock: 'saved'}, problem: null, snapshot: SNAPSHOT})});
+  page = await open(hass); page.button('Clock and schedule').click();
+  const field = name => page.shadowRoot.all(node => node.attributes['aria-label'] === name)[0];
+  const change = (name, value) => { const node = field(name); node.value = value; node.listeners.change({target: node}); };
+  const sent = () => hass.calls.filter(call => call.type.endsWith('set_schedule'));
+  const write = () => page.button('Write schedule to panel');
+  assert.equal(write().disabled, true); assert.equal(field('Time of slot 1').disabled, true);
+  change('Action of slot 1', '2'); assert.equal(write().disabled, false); assert.equal(field('Time of slot 1').disabled, false);
+  change('Action of slot 1', '0'); assert.equal(write().disabled, true, 'back to the old value is no change');
+  change('Action of slot 1', '2'); assert.equal(field('Time of slot 1').value, '', 'midnight is not suggested');
+  write().click(); await pause(); assert.match(page.text(), /Enter a time for slot 1/); assert.equal(sent().length, 0);
+  change('Time of slot 1', '06:05'); change('Action of slot 2', '0');
+  confirmed = false; write().click(); await pause(); assert.equal(sent().length, 0); confirmed = true;
+  assert.match(questions.at(-1), /Slot 1: Nothing → Disarm all at 06:05\nSlot 2: Arm all at 22:30 → Nothing\n\nThe alarm will switch itself off/);
+  assert.match(questions.at(-1), /does not protect the house/);
+  // refused because somebody changed it: the edits stay, the error shows
+  answers.push({code: 'changed_meanwhile', message: 'Somebody changed the schedule.'});
+  write().click(); await pause(); await pause();
+  assert.match(page.text(), /Somebody changed the schedule/); assert.equal(field('Time of slot 1').value, '06:05');
+  assert.equal(JSON.stringify(sent()[0]), JSON.stringify({entry_id: 'a', type: 'jablotron80/setup/set_schedule', read_at: SNAPSHOT.read_at,
+    slots: [{slot: 1, action: 2, hour: 6, minute: 5}, {slot: 2, action: 0, hour: 0, minute: 0}]}));
+  // one saved, one not: only the unsaved edit stays
+  answers.push({results: {1: 'saved', 2: 'not_saved'}, problem: null, snapshot: {...SNAPSHOT,
+    schedule: [{slot: 1, value: 2, action: 'Disarm all', time: '06:05'}, SNAPSHOT.schedule[1]]}});
+  write().click(); await pause();
+  assert.match(page.text(), /Slot 1: saved/); assert.match(page.text(), /Slot 2: NOT saved/);
+  assert.equal(field('Action of slot 2').value, '0'); assert.equal(page._edits.size, 1);
+  // a result together with a problem
+  answers.push({results: {2: 'unknown'}, problem: 'The panel may still be in maintenance mode.', snapshot: SNAPSHOT});
+  write().click(); await pause();
+  assert.match(page.text(), /may still be in maintenance mode/); assert.match(page.text(), /Slot 2: unknown/);
+  page.button("Set to Home Assistant's time").click(); await pause();
+  assert.match(page.text(), /Clock: saved/); assert.match(questions.at(-1), /Set the clock/);
+  // without the system split nothing is offered
+  page = await open(hassWith({get: get({snapshot: {...SNAPSHOT, schedule_choices: [], clock: null}})}));
+  page.button('Clock and schedule').click(); assert.equal(page.button('Write schedule to panel'), undefined);
+  assert.match(page.text(), /Arm all 22:30/); assert.match(page.text(), /cannot be changed/);
+
   // nothing to show
   page = await open(hassWith({get: get({snapshot: {...SNAPSHOT, wired_inputs: null, schedule: [], devices: [], codes: [], unrecognised: []}})}));
   assert.equal(page.button('Unrecognised records'), undefined);
-  page.button('Schedule').click(); assert.match(page.text(), /No schedule is set/);
+  page.button('Clock and schedule').click(); assert.match(page.text(), /No schedule is set/);
   page.button('Devices').click(); assert.match(page.text(), /Number of wired inputs: +Not received/); assert.match(page.text(), /No devices/);
   page.button('Codes').click(); assert.match(page.text(), /No user codes/);
 
   // lost records never look like an empty panel
   page = await open(hassWith({get: get({snapshot: {...SNAPSHOT, schedule: [], devices: [], codes: [],
     missing: {schedule: [2], devices: [1, 2, 3, 7], codes: Array.from({length: 50}, (_, i) => i + 1)}}})}));
-  page.button('Schedule').click(); assert.match(page.text(), /Not received: 2\. Read again/); assert.doesNotMatch(page.text(), /No schedule is set/);
+  page.button('Clock and schedule').click(); assert.match(page.text(), /Not received: 2\. Read again/); assert.doesNotMatch(page.text(), /No schedule is set/);
   page.button('Devices').click(); assert.match(page.text(), /Not received: 1–3, 7\./); assert.doesNotMatch(page.text(), /No devices/);
   page.button('Codes').click(); assert.match(page.text(), /Not received: 1–50\./); assert.doesNotMatch(page.text(), /No user codes/);
 

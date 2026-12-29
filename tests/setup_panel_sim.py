@@ -54,11 +54,13 @@ DEFAULT_DUMP = list(_default_dump())
 
 class SimulatedPanel:
 
-    def __init__(self, master="1234", dump=DEFAULT_DUMP, refuse=False, ignore_esc=0, mute_after=None, lost_answers=()):
+    def __init__(self, master="1234", dump=DEFAULT_DUMP, refuse=False, ignore_esc=0, mute_after=None, lost_answers=(), refuse_writes=False):
         self.enter_keys = bytes([STAR, 0x80, *(0x80 + int(digit) for digit in master)])
         self.dump, self.refuse, self.ignore_esc, self.mute_after = dump, refuse, ignore_esc, mute_after
         self.lost_answers = set(lost_answers)  # numbers of the key presses whose answer gets lost
+        self.refuse_writes = refuse_writes
         self.state = DISARMED
+        self.programmed = []
         self.writes, self.typed, self.queue = [], b"", []
 
     @property
@@ -76,7 +78,9 @@ class SimulatedPanel:
 
     def _answer(self, key):
         if key == ESC:
-            self.typed = b""
+            typed, self.typed = self.typed, b""
+            if typed and self.state == MAINTENANCE:
+                return [b"\xa0\xff"]  # only cancels the unfinished sequence
             if self.state != MAINTENANCE:
                 return [b"\xa4\xff"]
             if self.ignore_esc > 0:
@@ -87,6 +91,8 @@ class SimulatedPanel:
         if key == GET_SETTINGS and self.state == MAINTENANCE:
             return [b"\xa1\xff", *self.dump]
         self.typed += bytes([key])
+        if self.state == MAINTENANCE:
+            return self._program("".join(str(key - 0x80) for key in self.typed))
         if len(self.typed) < len(self.enter_keys) or self.state != DISARMED:
             return [b"\xa0\xff"]
         entered, self.typed = self.typed, b""
@@ -94,6 +100,24 @@ class SimulatedPanel:
             return [b"\xa4\xff"]
         self.state = MAINTENANCE
         return [b"\xa1\xff", b"\xb8\xff"]
+
+    def _program(self, keys):
+        """The clock and the schedule, as in the manual: 4hhmmDDMMYY, 64nahhmm, and 64n0 to empty a slot."""
+        length = 11 if keys[0] == "4" else 4 if keys[:2] == "64" and keys[3:4] == "0" else 8
+        if len(keys) < length:
+            return [b"\xa0\xff"]
+        self.typed = b""
+        self.programmed.append(keys)
+        if self.refuse_writes:
+            return [b"\xa4\xff"]
+        digits = [int(key) for key in keys]
+        if keys[0] == "4":
+            new = rec(0xE6, 4, *digits[1:])
+            self.dump = [new if record[:2] == new[:2] else record for record in self.dump]
+        else:
+            new = rec(0xE6, 6, 4, *(digits[2:] + [0] * 4)[:6])
+            self.dump = [new if record[:4] == new[:4] else record for record in self.dump]
+        return [b"\xa1\xff"]
 
     def read_until(self, terminator=b"\xff"):
         time.sleep(0.0005)

@@ -1,7 +1,7 @@
 # Alarm panel setup
 
 The page **Alarm panel setup** is for administrators. It shows what is stored in the control panel:
-settings, the automatic arming schedule, devices and user codes. **It only reads. Nothing can be changed yet.**
+settings, the automatic arming schedule, devices and user codes. **The clock and the schedule can be changed too; everything else is read-only.**
 
 The meaning of the values comes from the JA-80K installation manual and has not been compared with a real panel yet.
 Compare important values with your keypad.
@@ -39,6 +39,31 @@ Home Assistant is refused. The values are kept until the integration is reloaded
 - **Unknown (7)**: the panel sent a value that the manual does not describe.
 - **Unrecognised records**: data whose meaning is not known.
 
+## Changing the clock and the schedule
+
+On the **Clock and schedule** tab:
+
+- **Set to Home Assistant's time** sets the panel's clock to the nearest minute.
+- Choose an action and a time for a slot of the schedule, then press **Write schedule to panel**. The page lists old and new
+  values and asks before it sends anything. The actions depend on the panel's system split.
+
+The panel must be disarmed, and does not protect the house meanwhile. Before writing, Home Assistant reads the schedule
+again and stops if somebody changed one of these slots at the keypad. Afterwards it reads everything back, and shows for each change:
+
+- **saved**: the panel returned the new value.
+- **NOT saved**: the panel returned another value.
+- **not sent**: an earlier change failed, so this one was not tried.
+- **unknown**: it could not be read back. Read again, or look at the keypad.
+
+No key is ever sent twice, because a repeated digit could program something else.
+
+If the setting *Automatic summer time* is on, the panel itself moves its clock on 31 March and 31 October, which are
+usually not the days of the official change. Set the clock again on the official day, or switch the setting off.
+
+For automations there is a button **Set panel clock** on the JA-80K device. It is disabled at first. Enable it only if you
+accept that every press takes the panel into maintenance mode for a moment. It fails if the panel is not disarmed.
+Nothing else of the setup is available to automations.
+
 The page shows only whether a user has a code or a card. PINs and card numbers never reach the browser.
 
 ## Messages
@@ -52,6 +77,8 @@ The page shows only whether a user has a code or a card. PINs and card numbers n
 | The panel did not answer every key. | Try again. The code was not entered completely, so this does not count as a wrong code. |
 | The panel did not enter maintenance mode. | Usually the master code was changed on the keypad. Correct it in the integration. |
 | The panel refused the master code 3 times. | Correct the code first, then reload the integration. After 10 wrong codes in a row the panel raises a tamper alarm, so Home Assistant stops at 3. |
+| The values on this page are not the latest ones. | The panel was read again in the meantime. Check the values, then try again. |
+| Somebody changed the schedule in the panel since it was read. | Check the new values, then try again. |
 | The panel did not send all of its settings. | Try again. The previous values stay on the page. |
 | The panel may still be in maintenance mode. | Look at the keypad and press `#` until the normal display returns. A notification and a repair issue remind you, and disappear by themselves when the mode ends. |
 
