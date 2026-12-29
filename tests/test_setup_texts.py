@@ -5,7 +5,7 @@ import time
 import pytest
 
 import custom_components.jablotron80.programming.session as session
-from custom_components.jablotron80.programming.texts import KeypadTexts, TextNotPossible, encode, write_frame
+from custom_components.jablotron80.programming.texts import KeypadTexts, TextNotPossible, decode, encode, write_frame
 from setup_panel_sim import DISARMED, SimulatedPanel, rec
 from test_setup_api import Connection, api, short_waits  # noqa: F401
 from test_setup_values import SERVICE_KEYS, _scenario
@@ -18,11 +18,39 @@ def test_frame_of_a_text():
 
 def test_characters_and_length():
     assert encode("Hall 1", "") == b"Hall 1"
-    assert encode("HALL\\xc8", "") == b"HALL\xc8"  # as it was shown after reading
     assert encode("A" * 16, "") and encode("A" * 20, "B" * 20)  # as long as the old one is surely possible
-    for text, old in (("", "A"), ("  ", "A"), ("ŽLUTÝ", "A"), ("A" * 17, "A"), ("A\nB", "A"), ("A\\xff", "A"), ("A\\x00", "A")):
+    for text, old in (("", "A"), ("  ", "A"), ("Я" * 17, "A"), ("🏠", "A"), ("Ā", "A"), ("A" * 17, "A"), ("A\nB", "A"), ("A\\xff", "A"), ("A\\x00", "A")):
         with pytest.raises(TextNotPossible):
             encode(text, old)
+
+
+@pytest.mark.parametrize(
+    "text, data",
+    [
+        ("ДОМ", "18 08 14 18 08 1E 18 08 1C"),  # U+0414, U+041E, U+041C
+        ("Код я", "18 08 1A 18 08 3E 18 08 34 20 18 08 4F"),
+        ("ŽLUTÝ", "12 7D 4C 55 54 11 5D"),
+        ("ΚΩΔ", "17 1A 17 29 17 14"),
+        ("5 €", "35 20 18 41 2C"),
+    ],
+)
+def test_other_letters(text, data):
+    assert encode(text, "") == bytes.fromhex(data)
+    assert decode(bytes.fromhex(data) + b"\0") == text
+    texts = KeypadTexts()
+    texts.feed(rec(0xEC, 0x27, 20, *bytes.fromhex(data), 0))
+    assert texts.texts == {720: text}
+
+
+def test_length_counts_letters_and_accents_can_be_apart():
+    assert len(encode("Я" * 16, "")) == 48
+    assert encode("И\u0306", "") == encode("Й", "")
+
+
+def test_bytes_that_are_no_text():
+    assert decode(b"HALL\xc8") == "HALL\\xc8"
+    assert decode(b"A\x18\x08") == "A\\x18\\x08" and decode(b"A\x12") == "A\\x12" and decode(b"\x10\x41B") == "\\x10AB"
+    assert decode(b"\x12\x00B") == "ĀB"  # a zero inside a letter does not end the text
 
 
 def test_own_frames_are_no_answers():
@@ -58,13 +86,13 @@ def test_texts_are_written_in_service_mode_and_checked(api, echo, caplog):  # no
     async def scenario(t):
         read_at = await _read(t, api)
         start = len(panel.writes)
-        answer = (await _write(t, api, read_at, {1: "COOK", 720: "Villa 7"})).result
+        answer = (await _write(t, api, read_at, {1: "КУХНЯ", 720: "Villa 7"})).result
         assert answer["results"] == {"1": "saved", "720": "saved"} and answer["problem"] is None
         assert panel.written_texts == [1, 720] and panel.state == DISARMED
         keys = [key for key in panel.writes[start:] if key != 0xEC]
         assert keys == [*SERVICE_KEYS, 0x8E]
         shown = {item["id"]: item["text"] for item in answer["texts"]["texts"]}
-        assert shown == {1: "COOK", 2: "HALL\\xc8", 307: "ANNA", 720: "Villa 7"}
+        assert shown == {1: "КУХНЯ", 2: "HALL\\xc8", 307: "ANNA", 720: "Villa 7"}
         assert answer["texts"]["read_at"] != read_at
         assert t.unit._connection.record_listener is None
 
@@ -241,13 +269,13 @@ def test_texts_of_a_silent_panel_go_to_the_keypads(api, monkeypatch, caplog):  #
         assert all(item["text"] == "" for item in texts["texts"])
         frames.clear()
         start = len(panel.writes)
-        answer = (await _write(t, api, texts["read_at"], {5: "KITCHEN", 720: "HOME"})).result
+        answer = (await _write(t, api, texts["read_at"], {5: "КУХНЯ", 720: "HOME"})).result
         assert answer["results"] == {"5": "sent", "720": "sent"} and answer["problem"] is None
-        kitchen, home = write_frame(5, b"KITCHEN"), write_frame(720, b"HOME")
+        kitchen, home = write_frame(5, encode("КУХНЯ", "")), write_frame(720, b"HOME")
         assert frames == [bytes.fromhex("E80D22FF"), kitchen, kitchen, home, home]
         assert [key for key in panel.writes[start:] if key < 0x90] == [*SERVICE_KEYS, 0x8E]
         shown = {item["id"]: item["text"] for item in answer["texts"]["texts"]}
-        assert shown[5] == "KITCHEN" and shown[526] == ""
+        assert shown[5] == "КУХНЯ" and shown[526] == ""
 
     _scenario(api, panel, scenario)
     assert "No keypad texts in maintenance mode" in caplog.text and "0b 12 34" in caplog.text

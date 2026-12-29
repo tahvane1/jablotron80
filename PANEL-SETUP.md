@@ -114,10 +114,11 @@ It is experimental: the format comes from analysing OLink, so please check the t
 <img src="examples/setup_page_texts.png" alt="Keypad texts on the alarm panel setup page" width="700"/>
 
 To change texts, edit them and press **Write texts to panel**. **Use the names of Home Assistant** fills in the names of the
-devices and users that Home Assistant has, in capital letters without accents.
+devices and users that Home Assistant has, in capital letters. Latin letters lose their accents there.
 
 - Read the texts and download a backup first. Writing is new, and texts can get lost.
-- A text has up to 16 characters, or as many as the old one. Letters with accents cannot be written.
+- A text has up to 16 characters, or as many as the old one. Cyrillic, Greek and accented letters
+  are sent the way OLink does it, but this was not tried yet, and a keypad shows only the letters that it has. Try one text first.
 - The panel goes into service mode, so it must be disarmed, and the service code must be known (see above).
 - Every text is sent once. The page then reads all texts and shows which ones were saved, and which others changed too.
 - A keypad copies the texts while the panel sends them, and only when it is awake. If it still shows the old text, open its
@@ -168,7 +169,7 @@ The page shows only whether a user has a code or a card. PINs and card numbers n
 | The panel refused a code 3 times. | Correct the code first, then reload the integration. After 10 wrong codes in a row the panel raises a tamper alarm, so Home Assistant stops at 3. |
 | The values on this page are not the latest ones. | The panel was read again in the meantime. Check the values, then try again. |
 | Somebody changed this in the panel since it was read. | Check the new values, then try again. |
-| These texts cannot be written. | Use 1 to 16 letters without accents, digits and common signs in the texts with these numbers. |
+| These texts cannot be written. | Use 1 to 16 letters, digits and common signs in the texts with these numbers. |
 | The panel refused a text, or did not confirm a text. | The rest was not sent. Look which texts were saved, then try the others again. Please report it if it happens again. |
 | The panel did not send all of its settings. | Try again. The previous values stay on the page. |
 | The panel may still be in service or maintenance mode. | Look at the keypad and press `#` until the normal display returns. A notification and a repair issue remind you, and disappear by themselves when the mode ends. |

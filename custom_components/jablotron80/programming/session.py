@@ -14,7 +14,17 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Tup
 from ..jablotron import JA80CentralUnit, JablotronCommand, JablotronConnectionSerial, JablotronState
 from .changes import Change, changed_by_accident, slot_change
 from .snapshot import MAX_POSITION, CodeSetup, PanelSnapshot, ScheduleSlot
-from .texts import GROUPS, IDENTIFY, OTHER_TEXTS, KeypadTexts, TextNotPossible, encode, request, write_frame
+from .texts import (
+    GROUPS,
+    IDENTIFY,
+    OTHER_TEXTS,
+    KeypadTexts,
+    TextNotPossible,
+    decode,
+    encode,
+    request,
+    write_frame,
+)
 
 LOGGER = logging.getLogger(__package__)
 
@@ -64,8 +74,8 @@ SETUP_ERROR_MESSAGES = {
     "invalid_code": "A code has 4 digits, and must not be 0000.",
     "code_in_use": "This code is already used by somebody else, or it is the master or the service code.",
     "texts_need_serial": "Keypad texts can only be used with a serial cable (JA-80T).",
-    "text_not_possible": "These texts cannot be written. A text has up to 16 letters without accents, digits and "
-    "common signs, and must not be empty: ",
+    "text_not_possible": "These texts cannot be written. A text has up to 16 letters, digits and common signs, "
+    "and must not be empty: ",
     "text_refused": "The panel refused a text.",
     "no_text_answer": "The panel did not confirm a text.",
     "no_texts": "The panel did not send its keypad texts. Perhaps they are stored only in the keypads. You can still "
@@ -374,7 +384,7 @@ class PanelSetup:
             if after is None or number // 100 in after.missing:
                 return "unknown"
             # compare the way it is shown
-            wanted = new[number].decode("ascii", "backslashreplace")
+            wanted = decode(new[number])
             return "saved" if after.texts.get(number) == wanted else "not_saved"
 
         results = {str(number): result(number) for number in new}
@@ -412,7 +422,7 @@ class PanelSetup:
                         "Send keypad text", write_frame(number, text), answers, KEYPAD_PAUSE, abort
                     ):
                         results[str(number)] = "sent"
-                        base.texts[number] = text.decode("ascii", "backslashreplace")
+                        base.texts[number] = decode(text)
             LOGGER.info(
                 f"Sent {len(new)} texts to the keypads; answers: {answers.received}, "
                 f"other records: {dict(answers.others)}, identities: {answers.identities or 'none'}"

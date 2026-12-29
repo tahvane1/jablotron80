@@ -23,7 +23,7 @@ function text(value) { const node = new Node('#text'); node.textContent = value;
 const classes = new Map(), timers = [];
 let confirmed = true, questions = [], backs = 0, prompted = null;
 const location = {search: ''};
-vm.runInNewContext(fs.readFileSync('custom_components/jablotron80/frontend/jablotron-setup-panel.js', 'utf8'), {
+const context = vm.createContext({
   HTMLElement: class extends Node { constructor() { super('host'); } },
   customElements: {get: name => classes.get(name), define: (name, cls) => classes.set(name, cls)},
   document: {createElement: tag => new Node(tag)},
@@ -31,6 +31,7 @@ vm.runInNewContext(fs.readFileSync('custom_components/jablotron80/frontend/jablo
   setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout: id => { timers[id - 1] = null; },
   CustomEvent: class { constructor(type) { this.type = type; } }, Date, Intl, URLSearchParams,
 });
+vm.runInContext(fs.readFileSync('custom_components/jablotron80/frontend/jablotron-setup-panel.js', 'utf8'), context);
 const pause = () => new Promise(resolve => setImmediate(resolve));
 const SNAPSHOT = {
   read_at: '2026-12-29T10:00:00+00:00', wired_inputs: 14,
@@ -240,7 +241,10 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   page._snapshot = {...page._snapshot, devices: [{...page._snapshot.devices[0], id: 5, in_ha: true, name: 'Söögituba – väga pikk'}]};
   page._render(); page.button('Use the names of Home Assistant').click(); assert.equal(at('Text 5').value, 'SOOGITUBA VAGA P');
   const type = (label, value) => at(label).listeners.input({target: {value}});
-  type('Text 720', 'ŽLUTÝ'); writeTexts().click(); assert.match(page.text(), /only letters without accents.*: 720/);
+  for (const bad of ['🏠', 'Ā', 'A\\\\B']) { type('Text 720', bad); writeTexts().click(); assert.match(page.text(), /only letters, digits and common signs: 720/); }
+  const asText = vm.runInContext('keypadText', context), fits = vm.runInContext('sendable', context);
+  assert.deepEqual(['Входная дверь, 1-й этаж', 'Ёлка', 'Øst Łódź', 'Κουζίνα', 'Straße 🏠'].map(asText), ['ВХОДНАЯ ДВЕРЬ, 1-Й ЭТАЖ', 'ЁЛКА', 'ØST ŁODZ', 'ΚΟΥΖΊΝΑ', 'STRASSE ']);
+  assert.ok(['ДОМ', 'ŽLUTÝ', 'ΚΩΔ', 'Dům №7', '5 €'].every(fits));
   type('Text 720', 'HOME'); type('Text 5', 'STAIRS'); assert.equal(page._textEdits.size, 1);
   hass.handlers.set_texts = async () => ({results: {5: 'saved'}, problem: null, snapshot: page._snapshot,
     texts: {read_at: 'later', max_length: 16, texts: [{id: 5, text: 'STAIRS'}, {id: 720, text: 'HOME'}], unrecognised: [], missing: []}});

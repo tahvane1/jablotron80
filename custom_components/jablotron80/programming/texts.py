@@ -14,13 +14,20 @@ keypad answered E8 0D and took an EC 6g frame. The answers of a panel that store
 Not every panel stores the texts. The JA-80K manual says that they are only in the keypads, and OLink then writes the
 same EC 6g frames without reading anything: the keypads take them from the bus, and nobody confirms them.
 
+Bytes from 0x80 have a meaning on the bus, so a character outside ASCII takes two or three bytes below that:
+
+    U+0080 - U+03FF   0x10 + bits 7-9, then bits 0-6
+    from U+0400       0x18 + bits 14-15, then bits 7-13, then bits 0-6
+
+OLink sends the texts of all its languages like this, Cyrillic included. No keypad was seen to show them yet.
+
 The number of a text is group x 100 + position: 5 is the name of device 5, 307 that of user 7.
 """
 
 from collections import Counter
 from datetime import datetime
-import re
 from typing import Dict, List, Optional
+import unicodedata
 
 from ..jablotron import JablotronMessage
 
@@ -62,19 +69,46 @@ def write_frame(number: int, text: bytes) -> bytes:
 
 
 def encode(text: str, old: str) -> bytes:
-    """The bytes to write. A text may be as long as the one it replaces, and keep its unknown characters."""
-    # what KeypadTexts shows for a byte that is not ASCII
-    encoded = re.sub(rb"\\x([89a-f][0-9a-f])", lambda match: bytes.fromhex(match[1].decode()), _ascii(text))
-    longest = max(MAX_LENGTH, len(re.sub(r"\\x[89a-f][0-9a-f]", "?", old)))
-    if not encoded.strip() or len(encoded) > longest or b"\xff" in encoded or b"\\" in encoded:
+    """The bytes to write. A text may be as long as the one it replaces."""
+    text = unicodedata.normalize("NFC", text).rstrip()
+    # A backslash is how decode shows a byte that it does not know.
+    if not text.strip() or not text.isprintable() or "\\" in text or len(text) > max(MAX_LENGTH, len(old)):
         raise TextNotPossible
-    return encoded
+    return b"".join(_encode_character(ord(character)) for character in text)
 
 
-def _ascii(text: str) -> bytes:
-    if not text.isascii() or not text.isprintable():
+def _encode_character(code: int) -> bytes:
+    if code < 0x80:
+        return bytes([code])
+    # The few characters with a zero at the end could be taken for the end of the text.
+    if code > 0xFFFF or not code & 0x7F:
         raise TextNotPossible
-    return text.rstrip().encode("ascii")
+    if code < 0x400:
+        return bytes([0x10 + (code >> 7), code & 0x7F])
+    return bytes([0x18 + (code >> 14), (code >> 7) & 0x7F, code & 0x7F])
+
+
+def decode(data: bytes) -> str:
+    """The text up to the zero that ends it. Bytes that make no sense stay visible as \\xNN."""
+    text, at = "", 0
+    while at < len(data) and data[at]:
+        lead, rest = data[at], data[at + 1 : at + (3 if data[at] & 0xFC == 0x18 else 2)]
+        if 0x20 <= lead < 0x80:
+            text += chr(lead)
+            at += 1
+            continue
+        code = 0
+        if 0x10 <= lead < 0x18 and len(rest) == 1:
+            code = (lead & 0x07) << 7 | rest[0]
+        elif 0x18 <= lead < 0x1C and len(rest) == 2:
+            code = (lead & 0x03) << 14 | rest[0] << 7 | rest[1]
+        if max(rest, default=0) < 0x80 and code >= 0x80 and chr(code).isprintable():
+            text += chr(code)
+            at += 1 + len(rest)
+        else:
+            text += f"\\x{lead:02x}"
+            at += 1
+    return text.rstrip()
 
 
 class KeypadTexts:
@@ -111,8 +145,6 @@ class KeypadTexts:
         if body[0] == 0x00:
             self.ended, self.answer = True, body[1] if len(body) > 1 else 0
         elif 0x20 <= body[0] <= 0x27 and len(body) >= 2:
-            text = body[2:].split(b"\x00", 1)[0]
-            # The character set is not known yet, so other bytes stay visible as \\xNN.
-            self.texts[(body[0] & 0x07) * 100 + body[1]] = text.decode("ascii", "backslashreplace").rstrip()
+            self.texts[(body[0] & 0x07) * 100 + body[1]] = decode(body[2:])
         else:
             self.unrecognised.append(record[:-2].hex(" "))

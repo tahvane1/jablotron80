@@ -68,8 +68,13 @@ function select(label, choices, value, disabled, change) {
 const orMissing = value => value === null || value === undefined ? missing() : String(value);
 const yesOrDash = value => value === null || value === undefined ? missing() : value ? 'Yes' : '–';
 
-// "Söögituba" -> "SOOGITUBA": the keypads have capital letters without accents
-const keypadText = name => name.toUpperCase().normalize('NFD').replace(/[^ -~]/g, '').replace(/\s+/g, ' ');
+// Characters that fit into a text: no emoji, and none that ends with a zero byte (see programming/texts.py)
+const sendable = text => [...text.normalize('NFC')].every(sign => /^[ -~]$/.test(sign) ? sign !== '\\'
+  : /^[\p{L}\p{M}\p{N}\p{P}\p{S}]$/u.test(sign) && sign.length === 1 && sign.charCodeAt(0) & 0x7F);
+// "Söögituba" -> "SOOGITUBA", "Кухня" -> "КУХНЯ": a keypad types capital letters. Latin letters lose their accents,
+// because every keypad has the plain ones; "Й" is a letter of its own.
+const keypadText = name => [...name.toUpperCase().normalize('NFD').replace(/(\p{Script=Latin})\p{M}+/gu, '$1').normalize('NFC')
+  .replace(/[^ -~\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]/gu, '')].filter(sendable).join('').replace(/\s+/g, ' ');
 
 function table(headings, rows) {
   return el('div', {className: 'scroll'}, el('table', {},
@@ -497,8 +502,8 @@ class JablotronSetupPanel extends HTMLElement {
   _writeTexts() {
     if (this._reading || !this._textEdits.size) return;
     const old = new Map(this._texts.texts.map(item => [item.id, item.text])), edits = [...this._textEdits].sort(([a], [b]) => a - b);
-    const bad = edits.filter(([, text]) => !text.trim() || !/^[ -~]*$/.test(text)).map(([id]) => id);
-    if (bad.length) { this._complain(`A text must not be empty, and can have only letters without accents, digits and common signs: ${bad.join(', ')}.`); return; }
+    const bad = edits.filter(([, text]) => !text.trim() || !sendable(text)).map(([id]) => id);
+    if (bad.length) { this._complain(`A text must not be empty, and can have only letters, digits and common signs: ${bad.join(', ')}.`); return; }
     if (!window.confirm(`${edits.map(([id, text]) => old.get(id) ? `${id}: ${old.get(id)} → ${text}` : `${id}: ${text}`).join('\n')}\n\n${this._texts.blind ? 'Open the covers of all keypads first. Nobody confirms these texts, so check them at the keypads afterwards.' : 'This is new and was not tried on many panels: texts can get lost.'}\n\n${SERVICE_QUESTION}`)) return;
     this._write({type: 'jablotron80/setup/set_texts', read_at: this._texts.read_at, texts: edits.map(([id, text]) => ({id, text}))}, id => `Text ${id}`);
   }
