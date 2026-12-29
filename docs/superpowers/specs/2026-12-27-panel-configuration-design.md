@@ -275,13 +275,18 @@ OLink seems to write codes in service mode as `63 nn <code>` (O ?). The manual d
 | Restore from a backup | Loads the file as edits; the user still reviews and applies them | S | – | 6 |
 | Print or share a report | Page view of the backup | – | – | 6 |
 
-### 6.6 Door chime
+### 6.6 Door contact on the JA-80E keypad
 
-The JA-80E can sound a chime when the contact on its `IN` input opens. The chime is switched on in the keypad's own
-menu, and the panel is not involved. The contact itself is reported to the panel (M). HA should already show it as a
-triggered detector, so a chime on a speaker, or a notification, is an ordinary HA automation. Trial T1 checks which
-address and which kind of report the contact produces while the system is disarmed. If HA does not show it clearly,
-adding a door entity for it becomes a small separate change.
+The JA-80E can sound a chime when the contact on its `IN` input opens. Switching the chime on or off is done in the
+keypad's own menu. The panel is not involved, and HA cannot change it.
+
+HA can react to the contact, though. Tested on a real JA-80K on 2026-12-29 by listening only, disarmed, chime off: each
+of four openings put one `C5 FF` on the bus, and closing put nothing. This fits the manual: the input reports only the moment
+it is triggered, and two keypads cannot be told apart. The integration ignores `C5` today.
+
+It becomes an HA **event entity** "Keypad door contact" with the event `opened`. It is no door sensor: HA cannot know that
+the door is still open or was closed. A chime on a speaker is then an ordinary automation. This is a separate small
+change, independent of the phases.
 
 ## 7. Functions we will not support
 
