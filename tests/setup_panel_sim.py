@@ -15,7 +15,7 @@ from custom_components.jablotron80.const import (
     CONFIGURATION_SERIAL_PORT,
 )
 
-DISARMED, ARMED, MAINTENANCE = 0x40, 0x43, 0x20
+DISARMED, ARMED, MAINTENANCE, SERVICE = 0x40, 0x43, 0x20, 0x00
 GET_SETTINGS, ESC, STAR = 0x8A, 0x8E, 0x8F
 F = 0x0F
 
@@ -54,13 +54,16 @@ DEFAULT_DUMP = list(_default_dump())
 
 class SimulatedPanel:
 
-    def __init__(self, master="1234", dump=DEFAULT_DUMP, refuse=False, ignore_esc=0, mute_after=None, lost_answers=(), refuse_writes=False):
+    def __init__(self, master="1234", dump=DEFAULT_DUMP, refuse=False, ignore_esc=0, mute_after=None, lost_answers=(), refuse_writes=False, service="8080"):
         self.enter_keys = bytes([STAR, 0x80, *(0x80 + int(digit) for digit in master)])
+        self.service_keys = bytes([STAR, 0x80, *(0x80 + int(digit) for digit in service)])
+        self.master = master
         self.dump, self.refuse, self.ignore_esc, self.mute_after = dump, refuse, ignore_esc, mute_after
         self.lost_answers = set(lost_answers)  # numbers of the key presses whose answer gets lost
         self.refuse_writes = refuse_writes
         self.state = DISARMED
         self.programmed = []
+        self.texts = [(1, b"KITCHEN"), (2, b"HALL\xc8"), (307, b"ANNA"), (720, b"HOME")]
         self.writes, self.typed, self.queue = [], b"", []
 
     @property
@@ -71,6 +74,12 @@ class SimulatedPanel:
         self.writes.append(data[0])
         if self.muted:
             return
+        if len(data) > 1:  # a frame of a computer
+            if self.state in (MAINTENANCE, SERVICE) and data == rec(0xEC, 0x40, 0x0C, data[3]):
+                group = data[3]
+                self.queue.extend(rec(0xEC, 0x20 + n // 100, n % 100, *text, 0) for n, text in self.texts if n // 100 == group)
+                self.queue.append(rec(0xEC, 0, 0))
+            return
         self.queue.append(bytes(data) + b"\xff")
         answer = self._answer(data[0])
         if len(self.writes) not in self.lost_answers:
@@ -79,44 +88,77 @@ class SimulatedPanel:
     def _answer(self, key):
         if key == ESC:
             typed, self.typed = self.typed, b""
-            if typed and self.state == MAINTENANCE:
+            if typed and self.state in (MAINTENANCE, SERVICE):
                 return [b"\xa0\xff"]  # only cancels the unfinished sequence
-            if self.state != MAINTENANCE:
+            if self.state not in (MAINTENANCE, SERVICE):
                 return [b"\xa4\xff"]
             if self.ignore_esc > 0:
                 self.ignore_esc -= 1
                 return [b"\xa0\xff"]
             self.state = DISARMED
             return [b"\xa1\xff"]
-        if key == GET_SETTINGS and self.state == MAINTENANCE:
+        if key == GET_SETTINGS and self.state in (MAINTENANCE, SERVICE):
             return [b"\xa1\xff", *self.dump]
         self.typed += bytes([key])
-        if self.state == MAINTENANCE:
+        if self.state == DISARMED and self.typed[:2] == bytes([STAR, 0x86]):
+            return self._user_code("".join(str(key - 0x80) for key in self.typed[2:]))
+        if self.state in (MAINTENANCE, SERVICE):
             return self._program("".join(str(key - 0x80) for key in self.typed))
         if len(self.typed) < len(self.enter_keys) or self.state != DISARMED:
             return [b"\xa0\xff"]
         entered, self.typed = self.typed, b""
-        if self.refuse or entered != self.enter_keys:
+        if self.refuse or entered not in (self.enter_keys, self.service_keys):
             return [b"\xa4\xff"]
-        self.state = MAINTENANCE
+        self.state = MAINTENANCE if entered == self.enter_keys else SERVICE
         return [b"\xa1\xff", b"\xb8\xff"]
 
+    def _replace(self, new, prefix):
+        self.dump = [new if record[:prefix] == new[:prefix] else record for record in self.dump]
+
+    def _user_code(self, keys):
+        """*6 MC nn NC, outside both modes."""
+        if len(keys) == 4 and keys != self.master:
+            self.typed = b""
+            return [b"\xa4\xff"]
+        if len(keys) < 10:
+            return [b"\xa0\xff"]
+        self.typed = b""
+        self.programmed.append("*6" + keys)
+        if self.refuse_writes:
+            return [b"\xa4\xff"]
+        position, code = [int(key) for key in keys[4:6]], keys[6:]
+        old = next(record for record in self.dump if record[:5] == bytes([0xE6, 6, 3, *position]))
+        digits, card = ([F] * 4, [F] * 4) if code == "0000" else ([int(key) for key in code], list(old[9:13]))
+        self._replace(rec(0xE6, 6, 3, *position, *digits, *card), 5)
+        return [b"\xa1\xff"]
+
     def _program(self, keys):
-        """The clock and the schedule, as in the manual: 4hhmmDDMMYY, 64nahhmm, and 64n0 to empty a slot."""
-        length = 11 if keys[0] == "4" else 4 if keys[:2] == "64" and keys[3:4] == "0" else 8
+        """The sequences of the manual. The clock and the schedule work in both modes, the rest in service mode."""
+        clock_or_schedule = keys[0] == "4" or keys[:2] == "64"
+        if keys[:2] == "64":
+            length = 4 if keys[3:4] == "0" else 8
+        elif keys[:2] in ("60", "61", "62"):
+            length = 12 if keys[1] == "0" else 6
+        else:
+            length = 11 if keys[0] == "4" else 4 if keys[:2] in ("68", "69") else 3
         if len(keys) < length:
             return [b"\xa0\xff"]
         self.typed = b""
         self.programmed.append(keys)
-        if self.refuse_writes:
+        if self.refuse_writes or not clock_or_schedule and self.state != SERVICE:
             return [b"\xa4\xff"]
         digits = [int(key) for key in keys]
         if keys[0] == "4":
-            new = rec(0xE6, 4, *digits[1:])
-            self.dump = [new if record[:2] == new[:2] else record for record in self.dump]
+            self._replace(rec(0xE6, 4, *digits[1:]), 2)
+        elif keys[:2] == "64":
+            self._replace(rec(0xE6, 6, 4, *(digits[2:] + [0] * 4)[:6]), 4)
+        elif keys[:2] == "60":
+            serial = [int(digit, 16) for digit in f"{int(keys[4:]):06x}"] if int(keys[4:]) else [F, F, 0, 0, 0, 0]
+            self._replace(rec(0xE6, 6, 0, *digits[2:4], *serial), 5)
+        elif keys[:2] in ("61", "62"):
+            self._replace(rec(0xE6, 6, *digits[1:]), 5)
         else:
-            new = rec(0xE6, 6, 4, *(digits[2:] + [0] * 4)[:6])
-            self.dump = [new if record[:4] == new[:4] else record for record in self.dump]
+            self._replace(rec(0xE6, *digits), len(keys))
         return [b"\xa1\xff"]
 
     def read_until(self, terminator=b"\xff"):

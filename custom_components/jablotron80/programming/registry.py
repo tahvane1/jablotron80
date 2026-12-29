@@ -44,7 +44,7 @@ REACTIONS = {
     8: "PG control",
     9: "Arm/disarm",
 }
-_PG_CONTROL = 8
+PG_CONTROL = 8
 SCHEDULE_ACTIONS = {
     0: "Nothing",
     1: "Arm all",
@@ -161,6 +161,42 @@ def schedule_choices(split: Optional[int]) -> Dict[int, str]:
     return {action: schedule_action_text(action, split) for action in _SCHEDULE_CHOICES.get(split, ())}
 
 
+# Shown, but not to be changed here: a wrong value can lock the panel, or changes what every other value means.
+_READ_ONLY = {"66", "686", "687", "697"}
+_NO_VALUE_BELOW = {"28": 1}  # the reset jumper can only be switched on: it is the way back after a lost code
+
+WARNINGS = {
+    ("30", 0): "Home Assistant will need a code to arm.",
+    (
+        "695",
+        1,
+    ): "Home Assistant has no card, so it cannot arm or disarm for a user who has both a code and a card.",
+    ("38", 0): "The wireless sirens stay silent in an alarm.",
+    ("28", 1): "This cannot be switched off again here.",
+}
+_OUTPUT_WARNING = "This output may not follow the commands of Home Assistant any more."
+
+
+def setting_choices(record: str, settings: Mapping[str, int]) -> Dict[int, str]:
+    """Values that a setting can be changed to. Empty if it cannot be changed, or while that is unknown."""
+    if record in _READ_ONLY:
+        return {}
+    texts = {
+        value: value_text(record, value, settings) for value in range(_NO_VALUE_BELOW.get(record, 0), 10)
+    }
+    return {value: text for value, text in texts.items() if text is not None}
+
+
+def setting_warning(record: str, value: int) -> Optional[str]:
+    if record in _OUTPUT_SPLIT_OWN and value not in _BOTH_MODES:
+        return _OUTPUT_WARNING
+    return WARNINGS.get((record, value))
+
+
+def section_choices(reaction: int) -> Dict[int, str]:
+    return _OUTPUTS if reaction == PG_CONTROL else _SECTIONS
+
+
 def section_text(reaction: int, section: int) -> Optional[str]:
     """The section of a device or code. For PG control the same digit selects the outputs."""
-    return (_OUTPUTS if reaction == _PG_CONTROL else _SECTIONS).get(section)
+    return section_choices(reaction).get(section)

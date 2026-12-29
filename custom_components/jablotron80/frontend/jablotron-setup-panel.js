@@ -1,5 +1,5 @@
-/* Administrator's page: shows the settings stored in the control panel, changes its clock and
-   schedule, and chooses which of its devices Home Assistant has.
+/* Administrator's page: shows and changes what is stored in the control panel, and chooses
+   which of its devices and codes Home Assistant has.
    Names are typed by people, so everything is inserted as text, never as HTML. */
 const STYLE = `
   :host { display:block; min-height:100vh; background:var(--primary-background-color); color:var(--primary-text-color);
@@ -7,12 +7,13 @@ const STYLE = `
   header { display:flex; align-items:center; gap:12px; min-height:56px; padding:0 16px; box-sizing:border-box;
     background:var(--app-header-background-color, var(--primary-color)); color:var(--app-header-text-color, #fff); }
   h1 { font-size:20px; font-weight:400; margin:0; } header button { background:none; color:inherit; font-size:20px; }
-  main { max-width:960px; margin:0 auto; padding:16px; box-sizing:border-box; }
+  main { max-width:1200px; margin:0 auto; padding:16px; box-sizing:border-box; }
   section { background:var(--card-background-color); border:1px solid var(--divider-color);
     border-radius:var(--ha-card-border-radius, 12px); padding:16px; margin-bottom:16px; }
   .bar { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
   .below { margin-top:16px; }
-  button, select { min-height:44px; padding:0 16px; border-radius:8px; border:0; font:inherit; cursor:pointer;
+  a.button { display:inline-flex; align-items:center; box-sizing:border-box; text-decoration:none; }
+  button, select, a.button { min-height:44px; padding:0 16px; border-radius:8px; border:0; font:inherit; cursor:pointer;
     background:var(--secondary-background-color); color:var(--primary-text-color); }
   button.primary { background:var(--primary-color); color:var(--text-primary-color, #fff); }
   button:disabled { opacity:.5; cursor:default; }
@@ -25,8 +26,9 @@ const STYLE = `
   .tabs button[aria-selected="true"] { border-bottom-color:var(--primary-color); color:var(--primary-color); }
   h2 { font-size:16px; font-weight:500; margin:16px 0 4px; } h2:first-child { margin-top:0; }
   .scroll { overflow-x:auto; } table { border-collapse:collapse; width:100%; }
-  th, td { text-align:start; vertical-align:top; padding:8px 12px 8px 0; border-bottom:1px solid var(--divider-color); }
-  th { font-weight:500; } thead th { color:var(--secondary-text-color); } .settings th { width:60%; font-weight:400; }
+  th, td { text-align:start; vertical-align:middle; padding:8px 12px 8px 0; border-bottom:1px solid var(--divider-color); }
+  th { font-weight:500; } thead th { color:var(--secondary-text-color); } .scroll input[type="text"] { width:160px; } .scroll td select { max-width:190px; }
+  .settings th { width:50%; font-weight:400; } td select { max-width:100%; }
   .note, .missing { color:var(--secondary-text-color); } .missing { font-style:italic; }
   .error { color:var(--error-color); } p { margin:12px 0 0; } pre { margin:0; white-space:pre-wrap; }
 `;
@@ -34,6 +36,8 @@ const UNPROTECTED = 'The panel must be disarmed. It does not protect the house w
 const QUESTION = `${UNPROTECTED}read, which can take a minute or two. Continue?`;
 const WRITE_QUESTION = `${UNPROTECTED}changed and checked, which can take a few minutes. Continue?`;
 const READING = 'Reading… Do not use the keypads.';
+const SERVICE_QUESTION = 'The panel must be disarmed. It goes into service mode and does not protect the house for a few minutes. ' +
+  'If a monitoring centre is connected, it may be told. Continue?';
 const RESULTS = {
   saved: 'saved', not_saved: 'NOT saved', not_sent: 'not sent, because an earlier change failed',
   unknown: 'unknown. Read the panel again, or check it at the keypad',
@@ -52,6 +56,13 @@ function el(tag, properties = {}, ...children) {
   return node;
 }
 const missing = () => el('span', {className: 'missing', textContent: 'Not received'});
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function select(label, choices, value, disabled, change) {
+  const node = el('select', {'aria-label': label, disabled, change: event => change(Number(event.target.value))},
+    ...choices.map(choice => el('option', {value: String(choice.value), textContent: choice.text})));
+  node.value = String(value);
+  return node;
+}
 const orMissing = value => value === null || value === undefined ? missing() : String(value);
 const yesOrDash = value => value === null || value === undefined ? missing() : value ? 'Yes' : '–';
 
@@ -83,22 +94,12 @@ function clockText(data) {
   const size = [[days, 'd'], [hours, 'h'], [minutes, 'min']].filter(([n]) => n).map(([n, unit]) => `${n} ${unit}`).join(' ');
   return `${date} ${time}, ` + (Math.abs(off) <= 1 ? 'correct' : `${size} ${off > 0 ? 'ahead' : 'behind'}`) + ' when it was read';
 }
-function settingValue(item) {
-  if (item.value === null) return [missing()];
-  return [item.text === null ? `Unknown (${item.value})` : item.text,
-    ...(item.note ? [el('p', {className: 'note', textContent: item.note})] : [])];
-}
 const TABS = {
-  Settings: data => [...new Set(data.settings.map(item => item.group))].flatMap(group => [
-    el('h2', {textContent: group}),
-    el('table', {className: 'settings'}, el('tbody', {}, ...data.settings.filter(item => item.group === group).map(item =>
-      el('tr', {}, el('th', {scope: 'row', textContent: item.name}), el('td', {}, ...settingValue(item)))))),
-  ]),
+  Settings: (data, page) => page._settings(data),
   'Clock and schedule': (data, page) => page._schedule(data),
   Devices: (data, page) => page._devices(data),
-  Codes: data => list(data.codes.map(item =>
-    [String(item.id), item.name, yesOrDash(item.has_code), yesOrDash(item.has_card), orMissing(item.reaction), orMissing(item.section)]),
-  data.missing.codes, 'No user codes are set.', ['Position', 'Name', 'Code', 'Card', 'Reaction', 'Section']),
+  Codes: (data, page) => page._codes(data),
+  'Keypad texts': (data, page) => page._keypadTexts(),
   'Unrecognised records': data => data.unrecognised.length
     ? [el('p', {className: 'note', textContent: 'The panel sent these too, but their meaning is not known.'}),
       el('pre', {textContent: data.unrecognised.join('\n')})]
@@ -114,7 +115,9 @@ class JablotronSetupPanel extends HTMLElement {
     this._panels = []; this._snapshot = null; this._tab = 'Settings';
     this._reading = false; this._loaded = false; this._error = null;
     this._busyText = READING; this._outcome = null;
-    this._deviceEdits = new Map();  // address -> {in_ha, name, type}, only what differs
+    this._choices = new Map();  // "device:5" or "code:7" -> {in_ha, name, type}, only what differs in Home Assistant
+    this._draft = {};  // what was typed into the forms, because a message builds them anew. Never a PIN.
+    this._changes = new Map();  // "setting:20", "device:5" or "code:7" -> new value(s) for the panel
     this._edits = new Map();  // slot -> {value, time}, only what differs from the panel
     this._revision = 0;  // answers for an earlier selection are ignored
     this._timer = null;
@@ -135,7 +138,7 @@ class JablotronSetupPanel extends HTMLElement {
       if (this._entry) message.entry_id = this._entry;
       const answer = await this._hass.callWS(message);
       if (revision !== this._revision) return;
-      this._panels = answer.panels; this._entry = answer.entry_id; this._snapshot = answer.snapshot;
+      this._panels = answer.panels; this._entry = answer.entry_id; this._snapshot = answer.snapshot; this._texts = answer.texts;
       this._reading = answer.busy; this._loaded = true; this._error = null;
       // Another window started it. Asking for a read here could start a second one.
       if (answer.busy) this._timer = setTimeout(() => this._load(), BUSY_POLL_MS);
@@ -159,13 +162,14 @@ class JablotronSetupPanel extends HTMLElement {
     }
     this._render();
   }
-  async _write(message, names, busyText = 'Changing and checking… Do not use the keypads.') {
+  async _write(message, names, busyText = 'Changing and checking… Do not use the keypads.', send = body => this._hass.callWS(body)) {
     const revision = ++this._revision;
     this._reading = true; this._busyText = busyText; this._error = null; this._outcome = null; this._render(); this._showStatus();
     try {
-      const answer = await this._hass.callWS({entry_id: this._entry, ...message});
+      const answer = await send({entry_id: this._entry, ...message});
       if (revision !== this._revision) return;
       this._snapshot = answer.snapshot; this._reading = false; this._error = answer.problem;
+      if (Object.values(answer.results).every(result => result === 'saved')) this._draft = {};
       this._outcome = Object.entries(answer.results).map(([key, result]) => `${names(key)}: ${RESULTS[result]}`);
       this._dropEqualEdits();
     } catch (error) {
@@ -190,7 +194,7 @@ class JablotronSetupPanel extends HTMLElement {
     const edits = [...this._edits].sort(([a], [b]) => a - b), lines = [];
     for (const [slot, edit] of edits) {
       if (edit.value && !/^\d\d:\d\d$/.test(edit.time)) {
-        this._error = `Enter a time for slot ${slot}.`; this._outcome = null; this._render(); this._showStatus(); return;
+        this._complain(`Enter a time for slot ${slot}.`); return;
       }
       const old = this._snapshot.schedule.find(item => item.slot === slot);
       const show = (text, value, time) => value ? `${text} at ${time}` : text;
@@ -217,9 +221,13 @@ class JablotronSetupPanel extends HTMLElement {
       const item = this._snapshot?.schedule.find(entry => entry.slot === slot);
       if (item) this._edit(item, {}); else this._edits.delete(slot);
     }
-    for (const id of [...this._deviceEdits.keys()]) {
-      const item = this._snapshot?.devices.find(entry => entry.id === id);
-      if (item) this._editDevice(item, {}); else this._deviceEdits.delete(id);
+    for (const key of [...this._choices.keys()]) {
+      const item = this._item(key);
+      if (item) this._choose(key, item, {}); else this._choices.delete(key);
+    }
+    for (const [key, value] of [...this._changes]) {
+      const item = this._item(key);
+      if (item) this._change(key, item, value); else this._changes.delete(key);
     }
   }
   _schedule(data) {
@@ -251,64 +259,304 @@ class JablotronSetupPanel extends HTMLElement {
         : [el('p', {className: 'note', textContent: 'The panel did not send its system split, so the schedule cannot be changed. Read again.'})]),
     ];
   }
-  _editDevice(item, change) {
-    const edit = {in_ha: item.in_ha, name: item.name, type: item.type, ...this._deviceEdits.get(item.id), ...change};
-    if (edit.in_ha === item.in_ha && (!edit.in_ha || (edit.name.trim() === item.name && edit.type === item.type))) this._deviceEdits.delete(item.id);
-    else this._deviceEdits.set(item.id, edit);
+  _item(key) {
+    const [kind, id] = key.split(':'), data = this._snapshot;
+    if (!data) return undefined;
+    if (kind === 'setting') return data.settings.find(item => item.record === id);
+    return (kind === 'device' ? data.devices : data.codes).find(item => item.id === Number(id));
   }
-  _setDevices() {
-    if (this._reading || !this._deviceEdits.size) return;
-    const wanted = this._snapshot.devices.map(item => ({item, ...item, ...this._deviceEdits.get(item.id)}));
-    const nameless = wanted.find(entry => entry.in_ha && !entry.name.trim());
-    if (nameless) {
-      this._error = `Enter a name for address ${nameless.id}.`; this._outcome = null; this._render(); this._showStatus(); return;
-    }
-    const lines = wanted.filter(entry => this._deviceEdits.has(entry.id)).map(entry =>
-      `${!entry.item.in_ha ? 'Add' : entry.in_ha ? 'Change' : 'Remove'}: ${entry.name} (address ${entry.id})`);
-    if (wanted.some(entry => entry.item.in_ha && !entry.in_ha)) lines.push('', 'Automations and dashboards that use a removed device stop working.');
+  _label(key) {
+    const [kind, id] = key.split(':'), item = this._item(key);
+    if (kind === 'setting') return item.name;
+    if (kind === 'enrol') return `Address ${id}`;
+    return `${item?.name || ''} (${kind === 'device' ? 'address' : 'position'} ${id})`.trim();
+  }
+
+  // What Home Assistant has
+  _choose(key, item, change) {
+    const edit = {in_ha: item.in_ha, name: item.name, type: item.type, ...this._choices.get(key), ...change};
+    if (edit.in_ha === item.in_ha && (!edit.in_ha || (edit.name.trim() === item.name && edit.type === item.type))) this._choices.delete(key);
+    else this._choices.set(key, edit);
+  }
+  _saveChoices() {
+    if (this._reading || !this._choices.size) return;
+    const wanted = kind => this._snapshot[`${kind}s`].map(item => ({item, key: `${kind}:${item.id}`, ...item, ...this._choices.get(`${kind}:${item.id}`)}));
+    const all = [...wanted('device'), ...wanted('code')];
+    const nameless = all.find(entry => entry.in_ha && !entry.name.trim());
+    if (nameless) { this._complain(`Enter a name for ${this._label(nameless.key)}.`); return; }
+    const lines = all.filter(entry => this._choices.has(entry.key)).map(entry =>
+      `${!entry.item.in_ha ? 'Add' : entry.in_ha ? 'Change' : 'Remove'}: ${entry.name.trim()} (${entry.key.replace('device:', 'address ').replace('code:', 'position ')})`);
+    if (all.some(entry => entry.item.in_ha && !entry.in_ha)) lines.push('', 'Automations and dashboards that use something removed stop working.');
     if (!window.confirm(`${lines.join('\n')}\n\nOnly Home Assistant is changed, not the panel. All entities of the alarm are unavailable for some seconds. Continue?`)) return;
-    this._write({
-      type: 'jablotron80/setup/set_devices', read_at: this._snapshot.read_at,
-      devices: wanted.filter(entry => entry.in_ha).map(({id, name, type}) => ({id, name: name.trim(), type})),
-    }, () => 'Devices in Home Assistant', 'Saving, and starting the integration again…');
+    const message = {type: 'jablotron80/setup/choose', read_at: this._snapshot.read_at};
+    const changed = kind => [...this._choices.keys()].some(key => key.startsWith(kind));
+    if (changed('device')) message.devices = wanted('device').filter(entry => entry.in_ha).map(({id, name, type}) => ({id, name: name.trim(), type}));
+    if (changed('code')) message.codes = wanted('code').filter(entry => entry.in_ha).map(({id, name}) => ({id, name: name.trim()}));
+    this._write(message, () => 'Home Assistant', 'Saving, and starting the integration again…');
   }
-  _devices(data) {
-    const save = el('button', {type: 'button', className: 'primary', textContent: 'Save to Home Assistant', click: () => this._setDevices()});
-    const update = () => { save.disabled = this._reading || !this._deviceEdits.size; };
-    const row = item => {
-      const edit = this._deviceEdits.get(item.id) || item;
-      // Existing devices are renamed in Home Assistant, which keeps that name.
-      const name = item.in_ha ? null : el('input', {type: 'text', value: edit.name, maxLength: 100, disabled: this._reading || !edit.in_ha,
-        'aria-label': `Name of address ${item.id}`, input: event => { this._editDevice(item, {name: event.target.value}); update(); }});
-      const type = el('select', {disabled: this._reading || !edit.in_ha, 'aria-label': `Type of address ${item.id}`,
-        change: event => { this._editDevice(item, {type: event.target.value}); update(); }},
-      ...data.device_types.map(option => el('option', {value: option.value, textContent: option.text})));
-      type.value = edit.type;
-      const use = el('input', {type: 'checkbox', checked: edit.in_ha, disabled: this._reading, 'aria-label': `Address ${item.id} in Home Assistant`,
-        change: event => {
-          const chosen = event.target.checked;
-          this._editDevice(item, {in_ha: chosen}); type.disabled = !chosen; if (name) name.disabled = !chosen; update();
-        }});
-      const gone = item.in_panel || data.missing.devices.includes(item.id) ? null : 'Not in the panel any more';
-      return [use, String(item.id), name || item.name, type, item.model, item.serial || '–', gone || orMissing(item.reaction), gone ? '–' : orMissing(item.section)];
+
+  // What the panel stores
+  _change(key, item, value) {
+    const old = key.startsWith('setting:') ? {value: item.value} : {reaction: item.reaction_value, section: item.section_value};
+    if (same(old, value)) this._changes.delete(key); else this._changes.set(key, value);
+  }
+  _changeText(key, value) {
+    const item = this._item(key), data = this._snapshot, text = (choices, wanted) => choices.find(choice => choice.value === wanted)?.text;
+    if (key.startsWith('setting:')) {
+      const choice = item.choices.find(entry => entry.value === value.value);
+      return [`${item.name}: ${item.text} → ${choice.text}`, ...(choice.warning ? [`   ${choice.warning}`] : [])];
+    }
+    const section = text(value.reaction === data.pg_control ? data.outputs : data.sections, value.section);
+    return [`${this._label(key)}: ${item.reaction}, ${item.section} → ${text(data.reactions, value.reaction)}, ${section}`];
+  }
+  _writeChanges() {
+    if (this._reading || !this._changes.size) return;
+    const changes = [...this._changes];
+    if (!window.confirm(`${changes.flatMap(([key, value]) => this._changeText(key, value)).join('\n')}\n\n${SERVICE_QUESTION}`)) return;
+    this._sendChanges(changes.map(([key, value]) => {
+      const [kind, id] = key.split(':');
+      return {kind, id: kind === 'setting' ? id : Number(id), ...value};
+    }));
+  }
+  _sendChanges(changes) {
+    this._write({type: 'jablotron80/setup/change', read_at: this._snapshot.read_at, changes}, key => this._label(key));
+  }
+  _complain(text) { this._error = text; this._outcome = null; this._render(); this._showStatus(); }
+  // The buttons below a tab, and what to call after every edit. The edits of all tabs are written together.
+  _actions(choices) {
+    const write = el('button', {type: 'button', className: 'primary', click: () => this._writeChanges()});
+    const save = choices && el('button', {type: 'button', textContent: 'Save to Home Assistant', click: () => this._saveChoices()});
+    const update = () => {
+      write.textContent = this._changes.size > 1 ? `Write ${this._changes.size} changes to panel` : 'Write to panel';
+      write.disabled = this._reading || !this._changes.size;
+      if (save) save.disabled = this._reading || !this._choices.size;
     };
     update();
-    const fresh = data.devices.filter(item => !item.in_ha).length;
+    return [el('div', {className: 'bar below'}, write, ...(save ? [save] : [])), update];
+  }
+  _settings(data) {
+    const [actions, update] = this._actions(false);
+    const value = item => {
+      if (item.value === null) return [missing()];
+      const text = item.text === null ? `Unknown (${item.value})` : item.text, key = `setting:${item.record}`;
+      const known = item.choices.some(choice => choice.value === item.value);
+      const note = item.note ? el('p', {className: 'note', textContent: item.note, hidden: this._changes.has(key)}) : null;
+      const field = item.choices.length < (known ? 2 : 1) ? text : select(item.name, known ? item.choices : [{value: item.value, text}, ...item.choices],
+        this._changes.get(key)?.value ?? item.value, this._reading, chosen => {
+          this._change(key, item, {value: chosen}); if (note) note.hidden = this._changes.has(key); update();
+        });
+      return [field, ...(note ? [note] : [])];
+    };
+    return [
+      ...[...new Set(data.settings.map(item => item.group))].flatMap(group => [
+        el('h2', {textContent: group}),
+        el('table', {className: 'settings'}, el('tbody', {}, ...data.settings.filter(item => item.group === group).map(item =>
+          el('tr', {}, el('th', {scope: 'row', textContent: item.name}), el('td', {}, ...value(item)))))),
+      ]),
+      actions,
+    ];
+  }
+  // Cells for the reaction and the section of a device or code in the panel
+  _reaction(key, item, data, update) {
+    if (item.reaction_value === null || item.section_value === null) return [orMissing(item.reaction), orMissing(item.section)];
+    const now = () => this._changes.get(key) || {reaction: item.reaction_value, section: item.section_value};
+    const known = (choices, value, text) => choices.some(choice => choice.value === value) ? choices : [{value, text}, ...choices];
+    const section = el('span', {});
+    const showSection = () => section.replaceChildren(select(`Section of ${this._label(key)}`,
+      known(now().reaction === data.pg_control ? data.outputs : data.sections, now().section, item.section), now().section, this._reading,
+      value => { this._change(key, item, {...now(), section: value}); update(); }));
+    showSection();
+    return [select(`Reaction of ${this._label(key)}`, known(data.reactions, item.reaction_value, item.reaction), now().reaction, this._reading,
+      value => { this._change(key, item, {...now(), reaction: value}); showSection(); update(); }), section];
+  }
+  // Cells for "is it in Home Assistant" and the name
+  _use(key, item, update, chosen = () => {}) {
+    const edit = this._choices.get(key) || item;
+    // What exists already is renamed in Home Assistant, which keeps that name.
+    const name = item.in_ha ? null : el('input', {type: 'text', value: edit.name, maxLength: 100, disabled: this._reading || !edit.in_ha,
+      'aria-label': `Name of ${key.replace(':', ' ')}`, input: event => { this._choose(key, item, {name: event.target.value}); update(); }});
+    const use = el('input', {type: 'checkbox', checked: edit.in_ha, disabled: this._reading, 'aria-label': `${key.replace(':', ' ')} in Home Assistant`,
+      change: event => {
+        this._choose(key, item, {in_ha: event.target.checked});
+        if (name) name.disabled = !event.target.checked;
+        chosen(event.target.checked); update();
+      }});
+    return [use, name || item.name];
+  }
+  _hint(items, what) {
+    const fresh = items.filter(item => !item.in_ha).length;
+    return el('p', {className: 'note', textContent: (fresh ? `${fresh} of these ${what} ${fresh === 1 ? 'is' : 'are'} not in Home Assistant. ` : '') +
+      `Tick the ${what} that Home Assistant should have, and save that with "Save to Home Assistant". Reactions and sections are written to the panel.`});
+  }
+  _devices(data) {
+    const [actions, update] = this._actions(true);
+    const row = item => {
+      const key = `device:${item.id}`, edit = this._choices.get(key) || item;
+      const type = el('select', {disabled: this._reading || !edit.in_ha, 'aria-label': `Type of ${key.replace(':', ' ')}`,
+        change: event => { this._choose(key, item, {type: event.target.value}); update(); }},
+      // older versions stored unused inputs as "empty"
+      ...[...data.device_types, ...(item.type === 'empty' ? [{value: 'empty', text: 'Empty'}] : [])].map(option => el('option', {value: option.value, textContent: option.text})));
+      type.value = edit.type;
+      const [use, name] = this._use(key, item, update, chosen => { type.disabled = !chosen; });
+      const gone = !item.in_panel && !data.missing.devices.includes(item.id);
+      return [use, String(item.id), name, type, el('span', {}, item.model || '–', ...(item.serial ? [el('div', {className: 'note', textContent: item.serial})] : [])),
+        ...(gone ? ['Not in the panel any more', '–'] : this._reaction(key, item, data, update))];
+    };
     return [
       el('p', {}, 'Number of wired inputs: ', orMissing(data.wired_inputs)),
-      el('p', {className: 'note', textContent: (fresh ? `${fresh} of these devices ${fresh === 1 ? 'is' : 'are'} not in Home Assistant. ` : '') +
-        'Tick the devices that Home Assistant should have. This does not change the panel.'}),
+      this._hint(data.devices, 'devices'),
       ...list(data.devices.map(row), data.missing.devices, 'No devices are enrolled.',
-        ['In HA', 'Address', 'Name', 'Type', 'Model', 'Serial number', 'Reaction', 'Section']),
-      el('div', {className: 'bar below'}, save),
+        ['In HA', 'Address', 'Name', 'Type', 'Model', 'Reaction', 'Section']),
+      actions, ...this._enrolment(data),
+    ];
+  }
+  _enrolment(data) {
+    const wireless = data.devices.filter(item => item.in_panel && item.serial), taken = new Set(wireless.map(item => item.id));
+    const free = Array.from({length: 50}, (_, index) => index + 1).filter(id => !taken.has(id) && !data.missing.devices.includes(id));
+    const number = id => ({value: id, text: String(id)});
+    const first = free.find(id => id > (data.wired_inputs ?? 0)) ?? free[0];
+    const address = select('Address for the new device', free.map(number), free.includes(this._draft.address) ? this._draft.address : first, this._reading,
+      value => { this._draft.address = value; });
+    const code = el('input', {type: 'text', inputMode: 'numeric', maxLength: 8, placeholder: '8 digits', disabled: this._reading, 'aria-label': 'Production code',
+      value: this._draft.production || '', input: event => { this._draft.production = event.target.value; }});
+    const old = select('Device to remove', wireless.map(item => ({value: item.id, text: `${item.id}: ${item.name}`})), wireless[0]?.id, this._reading, () => {});
+    const send = (id, digits) => this._sendChanges([{kind: 'enrol', id, production_code: digits}]);
+    return [
+      el('h2', {textContent: 'Wireless devices of the panel'}),
+      el('p', {className: 'note', textContent: 'The production code is the last 8 digits below the bar code on the device. A wireless device at the address of a wired input switches that input off.'}),
+      ...(free.length ? [el('div', {className: 'bar below'}, address, code, el('button', {type: 'button', textContent: 'Add to panel', disabled: this._reading, click: () => {
+        if (!/^\d{8}$/.test(code.value) || code.value === '00000000') { this._complain('Enter the 8 digits of the production code.'); return; }
+        if (window.confirm(`Add the device ${code.value} at address ${address.value} of the panel.\n\n${SERVICE_QUESTION}`)) send(Number(address.value), code.value);
+      }}))] : []),
+      ...(wireless.length ? [el('div', {className: 'bar below'}, old, el('button', {type: 'button', textContent: 'Remove from panel…', disabled: this._reading, click: () => {
+        const answer = window.prompt(`The panel forgets this device, and it does not protect the house any more. Type its address (${old.value}) to remove it.\n\n${SERVICE_QUESTION}`);
+        if (answer === null) return;
+        if (answer.trim() !== old.value) { this._complain('This was not the address, so nothing was removed.'); return; }
+        send(Number(old.value), '00000000');
+      }}))] : []),
+    ];
+  }
+  _keypadTexts() {
+    const names = ['Devices', '', 'Panel, service code and communicator', 'Users', 'Status', 'Events and outputs', 'SMS', 'Display'];
+    const groups = [...new Set((this._texts?.texts || []).map(item => Math.floor(item.id / 100)))];
+    return [
+      el('p', {className: 'note', textContent: 'The texts that the keypads show, as stored in the panel. They can only be read for now. This is new: please check whether they match your keypad. Keypads that are awake may copy the texts while they are read.'}),
+      el('div', {className: 'bar below'}, el('button', {type: 'button', textContent: 'Read keypad texts', disabled: this._reading, click: () => this._readTexts()})),
+      ...(this._texts?.missing.length ? [el('p', {className: 'error', textContent: `Not received completely: ${this._texts.missing.map(group => names[group] || `Group ${group}`).join('; ')}.`})] : []),
+      ...groups.flatMap(group => [el('h2', {textContent: names[group] || `Group ${group}`}),
+        table(['Number', 'Text'], this._texts.texts.filter(item => Math.floor(item.id / 100) === group).map(item => [String(item.id), item.text]))]),
+      ...(this._texts?.unrecognised.length ? [el('h2', {textContent: 'Not recognised'}), el('pre', {textContent: this._texts.unrecognised.join('\n')})] : []),
+    ];
+  }
+  async _readTexts() {
+    if (this._reading || !window.confirm(QUESTION)) return;
+    const revision = ++this._revision;
+    this._reading = true; this._busyText = READING; this._error = null; this._outcome = null; this._render(); this._showStatus();
+    try {
+      const answer = await this._hass.callWS({type: 'jablotron80/setup/read_texts', entry_id: this._entry});
+      if (revision !== this._revision) return;
+      this._texts = answer.texts; this._reading = false;
+    } catch (error) {
+      if (revision !== this._revision) return;
+      this._fail(error);
+    }
+    this._render();
+  }
+
+  // The backup is what the page shows. It has no codes, card numbers or keys.
+  _backup() {
+    const {settings, schedule, devices, codes, read_at, clock, wired_inputs} = this._snapshot;
+    const file = {format: 'jablotron80-setup', version: 1, read_at, clock, wired_inputs, settings, schedule, devices, codes, texts: this._texts?.texts || [], texts_missing: this._texts?.missing || []};
+    return `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(file, null, 1))}`;
+  }
+  // Puts the values of a backup into the fields. Nothing is sent before the user writes it.
+  _restore(text) {
+    let file;
+    try { file = JSON.parse(text); } catch { file = null; }
+    if (file?.format !== 'jablotron80-setup' || file.version !== 1) { this._complain('This is not a backup of this page.'); return; }
+    const data = this._snapshot, number = value => Number.isInteger(value);
+    let skipped = 0;
+    for (const old of file.settings || []) {
+      const item = this._item(`setting:${old.record}`);
+      if (!item || item.value === null || old.value === null || old.value === item.value) continue;
+      if (item.choices.some(choice => choice.value === old.value)) this._change(`setting:${old.record}`, item, {value: old.value}); else skipped++;
+    }
+    for (const [kind, items] of [['device', file.devices || []], ['code', file.codes || []]]) {
+      for (const old of items) {
+        const key = `${kind}:${old.id}`, item = this._item(key);
+        // A reaction belongs to the device that had it, not to whatever is at this address now.
+        if (!item?.in_panel || (kind === 'device' && item.serial !== old.serial) || item.reaction_value === null || item.section_value === null) { skipped++; continue; }
+        const choices = old.reaction_value === data.pg_control ? data.outputs : data.sections;
+        if (data.reactions.some(entry => entry.value === old.reaction_value) && choices.some(entry => entry.value === old.section_value)) {
+          this._change(key, item, {reaction: old.reaction_value, section: old.section_value});
+        } else skipped++;
+      }
+    }
+    for (const old of file.schedule || []) {
+      const item = data.schedule.find(entry => entry.slot === old.slot);
+      if (!item || !number(old.value) || !/^\d\d:\d\d$/.test(old.time)) { skipped++; continue; }
+      if (data.schedule_choices.some(choice => choice.value === old.value)) this._edit(item, {value: old.value, time: old.time}); else skipped++;
+    }
+    this._error = null;
+    this._outcome = [`In the fields now: settings and reactions to change: ${this._changes.size}, schedule slots to change: ${this._edits.size}. Nothing was sent yet.`,
+      'Write the settings and reactions with "Write to panel", and the schedule on its own tab. Codes, new devices and keypad texts are not restored.',
+      ...(skipped ? [`Left out, because they do not fit this panel: ${skipped}.`] : [])];
+    this._render(); this._showStatus();
+  }
+  _codes(data) {
+    const [actions, update] = this._actions(true);
+    const row = item => {
+      const key = `code:${item.id}`, [use, name] = this._use(key, item, update);
+      const gone = !item.in_panel && !data.missing.codes.includes(item.id);
+      return [use, String(item.id), name, gone ? 'Not in the panel any more' : yesOrDash(item.has_code), yesOrDash(item.has_card),
+        ...(gone ? ['–', '–'] : this._reaction(key, item, data, update))];
+    };
+    return [
+      this._hint(data.codes, 'codes'),
+      ...list(data.codes.map(row), data.missing.codes, 'No user codes are set.', ['In HA', 'Position', 'Name', 'Code', 'Card', 'Reaction', 'Section']),
+      actions, ...this._codeForm(data),
+    ];
+  }
+  _codeForm(data) {
+    const names = new Map(data.codes.filter(item => item.in_panel).map(item => [item.id, item.name]));
+    const lost = data.missing.codes.length > 0;  // nobody knows whether these positions are free
+    const positions = Array.from({length: 50}, (_, index) => index + 1).filter(id => !data.missing.codes.includes(id)).map(id => ({value: id, text: names.has(id) ? `${id}: ${names.get(id)}` : `${id}: free`}));
+    const position = select('Position of the code', positions, this._draft.position ?? positions.find(item => !names.has(item.value))?.value ?? 1, this._reading,
+      value => { this._draft.position = value; });
+    const field = label => el('input', {type: 'password', inputMode: 'numeric', maxLength: 4, autocomplete: 'new-password', placeholder: label, disabled: this._reading, 'aria-label': label});
+    const code = field('New code'), again = field('Repeat the code');
+    const who = () => names.has(Number(position.value)) ? `of ${names.get(Number(position.value))} (position ${position.value})` : `at position ${position.value}`;
+    const send = value => {
+      if (!window.confirm(`${value ? 'Set the code' : 'Remove the code and the card'} ${who()}.\n\n` +
+        (names.has(Number(position.value)) ? 'If somebody saved the old code in their Home Assistant account, they have to change it there.\n\n' : '') + WRITE_QUESTION)) return;
+      const message = {read_at: this._snapshot.read_at, id: Number(position.value), code: value};
+      code.value = again.value = '';
+      // By POST: WebSocket messages can end up in debug logs.
+      this._write(message, () => 'Code', undefined, body => this._hass.callApi('POST', 'jablotron80/panel_code', body));
+    };
+    return [
+      el('h2', {textContent: 'Set or remove a code'}),
+      el('p', {className: 'note', textContent: 'The master and the service code can only be changed at the keypad.'}),
+      ...(lost ? [el('p', {className: 'error', textContent: 'Not all codes were received, so none can be set. Read again.'})] : []),
+      el('div', {className: 'bar below'}, position, code, again,
+        el('button', {type: 'button', textContent: 'Set code', disabled: this._reading || lost, click: () => {
+          if (!/^\d{4}$/.test(code.value) || code.value === '0000') { this._complain('A code has 4 digits, and must not be 0000.'); return; }
+          if (code.value !== again.value) { this._complain('The two codes are different.'); return; }
+          send(code.value);
+        }}),
+        el('button', {type: 'button', textContent: 'Remove code and card', disabled: this._reading || lost, click: () => {
+          if (!names.has(Number(position.value))) { this._complain('Nothing is set at this position.'); return; }
+          send(null);
+        }})),
     ];
   }
   _fail(error) {
     this._reading = false;
-    this._error = typeof error?.message === 'string' ? error.message : 'Connection to Home Assistant was lost. Try again.';
+    const text = error?.body?.message ?? error?.message;
+    this._error = typeof text === 'string' ? text : 'Connection to Home Assistant was lost. Try again.';
   }
   _select(entry) {
-    this._entry = entry; this._snapshot = null; this._outcome = null; this._edits.clear(); this._deviceEdits.clear(); this._reading = false; this._error = null; this._loaded = false;
+    this._entry = entry; this._snapshot = null; this._texts = null; this._outcome = null; this._edits.clear(); this._choices.clear(); this._changes.clear(); this._draft = {}; this._reading = false; this._error = null; this._loaded = false;
     this._render(); this._load();
   }
 
@@ -346,6 +594,12 @@ class JablotronSetupPanel extends HTMLElement {
       disabled: this._reading || !this._entry || !this._loaded, click: () => this._read()}));
     if (!this._loaded && this._error) bar.append(el('button', {type: 'button', textContent: 'Try again', click: () => this._load()}));
 
+    if (this._snapshot) {
+      bar.append(el('a', {className: 'button', href: this._backup(), download: `alarm-panel-${this._snapshot.read_at.slice(0, 10)}.json`, textContent: 'Download backup'}));
+      const file = el('input', {type: 'file', accept: '.json,application/json', hidden: true, 'aria-label': 'Backup file',
+        change: async event => { const chosen = event.target.files[0]; if (chosen) this._restore(await chosen.text()); }});
+      bar.append(file, el('button', {type: 'button', textContent: 'Load backup…', disabled: this._reading, click: () => file.click()}));
+    }
     this._top = el('section', {}, bar, this._status(),
       ...(this._outcome ? [el('ul', {role: 'status'}, ...this._outcome.map(line => el('li', {textContent: line})))] : []));
     const main = el('main', {}, this._top);

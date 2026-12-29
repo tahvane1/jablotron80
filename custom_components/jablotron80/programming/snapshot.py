@@ -6,7 +6,7 @@ Codes are reduced to "is there one" here. Nothing in a snapshot may reveal a PIN
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from .registry import SETTINGS
 
@@ -66,7 +66,10 @@ def _serial(digits: bytes) -> str:
 
 class PanelSnapshot:
 
-    def __init__(self) -> None:
+    def __init__(self, expected_code: Optional[Tuple[int, str]] = None) -> None:
+        # (position, code) that was just programmed. Only whether it matches is kept, see code_matches.
+        self._expected_code = expected_code
+        self.code_matches: Optional[bool] = None
         self.settings: Dict[str, int] = {}
         self.schedule: Dict[int, ScheduleSlot] = {}
         self.devices: Dict[int, DeviceSetup] = {}
@@ -148,5 +151,7 @@ class PanelSnapshot:
             return
         position = _position(body[3:5])  # position 0 holds the master and the service code
         entry = self.codes.setdefault(position, CodeSetup())
+        if self._expected_code is not None and self._expected_code[0] == position:
+            self.code_matches = body[5:9] == bytes(int(digit) for digit in self._expected_code[1])
         entry.has_code = any(digit != EMPTY_DIGIT for digit in body[5:9])
         entry.has_card = any(digit != EMPTY_DIGIT for digit in body[9:13])

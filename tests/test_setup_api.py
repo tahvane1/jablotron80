@@ -52,6 +52,10 @@ def api(monkeypatch):
     ws.registered = []
     ws.async_register_command = lambda hass, function: ws.registered.append(function)
     monkeypatch.setitem(sys.modules, ws.__name__, ws)
+    http = ModuleType("homeassistant.components.http")
+    http.StaticPathConfig = lambda *args: args
+    http.HomeAssistantView = type("HomeAssistantView", (), {"json": lambda self, data, status_code=200: (status_code, data)})
+    monkeypatch.setitem(sys.modules, http.__name__, http)
     monkeypatch.setattr(sys.modules["homeassistant.components"], "websocket_api", ws, raising=False)
     name = "custom_components.jablotron80.programming.api"
     monkeypatch.delitem(sys.modules, name, raising=False)
@@ -73,13 +77,18 @@ class Connection:
 
 
 def _hass(**setups):
+    views = []
     entries = [
         SimpleNamespace(entry_id=entry_id, title=f"Title {entry_id}", data={"serial_port": f"/dev/{entry_id}"})
         for entry_id in setups
     ]
     return SimpleNamespace(
         data={DOMAIN: {"user_codes": object(), **{k: v for k, v in setups.items() if v is not None}}},
-        config_entries=SimpleNamespace(async_entries=lambda domain: entries if domain == DOMAIN else []),
+        config_entries=SimpleNamespace(
+            async_entries=lambda domain: entries if domain == DOMAIN else [], async_get_entry=lambda entry_id: None
+        ),
+        http=SimpleNamespace(register_view=lambda view: views.append(view)),
+        views=views,
     )
 
 
@@ -91,7 +100,7 @@ def _call(function, hass, **message):
 
 
 def _runtime(read=None, snapshot=None, busy=False):
-    setup = SimpleNamespace(read=read, snapshot=snapshot, busy=busy)
+    setup = SimpleNamespace(read=read, snapshot=snapshot, busy=busy, texts=None)
     return {DATA_JABLOTRON: build_unit(), DATA_PANEL_SETUP: setup}
 
 
@@ -99,7 +108,7 @@ def test_both_commands_require_admin_and_are_registered_once(api):
     hass = _hass()
     api.async_setup_api(hass)
     api.async_setup_api(hass)
-    assert api.stub.registered == [api.ws_get, api.ws_read, api.ws_set_clock, api.ws_set_schedule, api.ws_set_devices]
+    assert api.stub.registered == [api.ws_get, api.ws_read, api.ws_set_clock, api.ws_set_schedule, api.ws_change, api.ws_choose, api.ws_read_texts]
     assert all(function.admin for function in api.stub.registered)
 
 
@@ -110,6 +119,7 @@ def test_get_before_the_first_read_has_no_snapshot(api):
         "entry_id": "a",
         "busy": False,
         "snapshot": None,
+        "texts": None,
     }
     second = _call(api.ws_get, _hass(a=_runtime(), b=_runtime(busy=True)), type="jablotron80/setup/get", entry_id="b")
     assert second.result["entry_id"] == "b" and second.result["busy"] is True
@@ -125,7 +135,7 @@ def test_installations_with_the_same_name_show_their_serial_port(api):
 
 def test_get_without_a_loaded_panel(api):
     answer = _call(api.ws_get, _hass(a=None), type="jablotron80/setup/get").result
-    assert answer == {"panels": [], "entry_id": None, "busy": False, "snapshot": None}
+    assert answer == {"panels": [], "entry_id": None, "busy": False, "snapshot": None, "texts": None}
 
 
 def test_read_returns_described_values_without_pins(api):
@@ -148,6 +158,9 @@ def test_read_returns_described_values_without_pins(api):
         "value": 3,
         "text": "30 s",
         "note": None,
+        "choices": [
+            {"value": n, "text": f"{n * 10} s", "warning": None} for n in range(1, 10)
+        ],
     }
     assert snapshot["wired_inputs"] == 4
     assert snapshot["schedule"][2] == {"slot": 2, "value": 1, "action": "Arm all", "time": "22:30"}

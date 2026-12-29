@@ -1,16 +1,20 @@
-"""The only code that puts the control panel into maintenance mode, to read and to change its settings.
+"""The only code that puts the control panel into maintenance or service mode, to read and to change its settings.
 
 The house is not protected in that mode, so a session is short, sends the access code once and always tries to leave.
 """
 
 import asyncio
 from dataclasses import dataclass, field
+from enum import Enum
 from datetime import datetime, timedelta, timezone
 import logging
-from typing import Awaitable, Callable, Dict, List, Optional
+import re
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
-from ..jablotron import JA80CentralUnit, JablotronCommand, JablotronState
-from .snapshot import PanelSnapshot, ScheduleSlot
+from ..jablotron import JA80CentralUnit, JablotronCommand, JablotronConnectionSerial, JablotronState
+from .changes import Change, changed_by_accident, slot_change
+from .snapshot import MAX_POSITION, CodeSetup, PanelSnapshot, ScheduleSlot
+from .texts import GROUPS, KeypadTexts, request
 
 LOGGER = logging.getLogger(__package__)
 
@@ -22,11 +26,13 @@ LEAVE_TIMEOUT = 10.0
 SEQUENCE_TIMEOUT = 30.0
 # The settings have all arrived when none came for this long; a repeated request can cause a second dump.
 QUIET_TIME = 1.0
+TEXT_TIMEOUT = 30.0  # for one of the 8 groups
 # Home Assistant gives its stop listeners 100 s.
 CLOSE_TIMEOUT = 60.0
 POLL_INTERVAL = 0.1
 
 LEAVE_PRESSES = 3
+REMOVE_CODE = "0000"
 CLOCK_TOLERANCE = timedelta(minutes=2)
 # The panel raises a tamper alarm after 10 wrong codes in a row, whoever entered them.
 MAX_REFUSALS = 3
@@ -39,17 +45,28 @@ SETUP_ERROR_MESSAGES = {
     "no_answer": "The panel did not answer every key, so the code was not entered. Try again.",
     "mode_refused": "The panel did not enter maintenance mode. "
     "Check the master code in the integration's settings.",
-    "too_many_refusals": "The panel refused the master code 3 times. More tries could cause a tamper alarm. "
-    "Check the code, then reload the integration.",
+    "service_refused": "The panel did not enter service mode. Perhaps the service code was changed at the keypad. "
+    "Read from the panel, then try again.",
+    "no_service_code": "The service code is not known. Read from the panel, then try again.",
+    "service_needs_both": "This panel wants the service and the master code for service mode. "
+    "Home Assistant cannot do that yet, so change this at the keypad.",
+    "too_many_refusals": "The panel refused a code 3 times. More tries could cause a tamper alarm. "
+    "Check the codes, then reload the integration.",
     "read_incomplete": "The panel did not send all of its settings. Try again.",
     "no_such_device": "The panel does not have one of these devices. Read the panel and try again.",
     "reload_failed": "Your choice was saved, but the integration did not start again. Look at its page under "
     "Devices & services.",
+    "not_possible": "This value cannot be set. Read from the panel, then try again.",
+    "invalid_code": "A code has 4 digits, and must not be 0000.",
+    "code_in_use": "This code is already used by somebody else, or it is the master or the service code.",
+    "texts_need_serial": "Keypad texts can only be read with a serial cable (JA-80T).",
+    "no_texts": "The panel did not send its keypad texts.",
+    "other_values_changed": "These values changed too, although nobody asked for it. Check them: ",
     "not_offered": "This action does not exist with the panel's system split.",
     "outdated": "The values on this page are not the latest ones. Check them and try again.",
-    "changed_meanwhile": "Somebody changed the schedule in the panel since it was read. Nothing was changed now. "
+    "changed_meanwhile": "Somebody changed this in the panel since it was read. Nothing was changed now. "
     "Check the new values and try again.",
-    "still_in_mode": "The panel may still be in maintenance mode and not protect the house. "
+    "still_in_mode": "The panel may still be in service or maintenance mode and not protect the house. "
     "Check the keypad and press # if needed.",
 }
 
@@ -57,17 +74,15 @@ SETUP_ERROR_MESSAGES = {
 class SetupError(Exception):
     """An expected failure with a stable code. The text is safe to show."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, details: str = "") -> None:
         self.code = code
-        super().__init__(SETUP_ERROR_MESSAGES[code])
+        super().__init__(SETUP_ERROR_MESSAGES[code] + details)
 
 
-@dataclass
-class Change:
-    """One key sequence, and how to see in a new reading whether it worked (None = cannot be seen)."""
-
-    keys: Callable[[], str]
-    saved: Callable[[PanelSnapshot], Optional[bool]]
+class Mode(Enum):
+    NONE = "none"  # the normal display, for functions that are typed there
+    MAINTENANCE = "maintenance"
+    SERVICE = "service"
 
 
 @dataclass
@@ -76,18 +91,6 @@ class ApplyResult:
 
     results: Dict[str, str] = field(default_factory=dict)
     problem: Optional[SetupError] = None  # why the outcome is unknown, or that the panel is still in the mode
-
-
-def _slot_keys(number: int, slot: ScheduleSlot) -> str:
-    # "64 n 0" empties a slot and is complete without a time.
-    return f"64{number}{slot.action}" + (f"{slot.hour:02d}{slot.minute:02d}" if slot.action else "")
-
-
-def _slot_saved(number: int, slot: ScheduleSlot, snapshot: PanelSnapshot) -> Optional[bool]:
-    stored = snapshot.schedule.get(number)
-    if stored is None:
-        return None
-    return stored == slot or (stored.action == 0 == slot.action)
 
 
 class PanelSetup:
@@ -99,7 +102,10 @@ class PanelSetup:
         self._closing = asyncio.Event()
         self._refusals = 0
         self._applying = False
+        self._mode = Mode.MAINTENANCE
+        self._interrupted = False  # by somebody at a keypad
         self.snapshot: Optional[PanelSnapshot] = None
+        self.texts: Optional[KeypadTexts] = None
 
     @property
     def busy(self) -> bool:
@@ -131,23 +137,103 @@ class PanelSetup:
 
     async def set_schedule(self, slots: Dict[int, ScheduleSlot], read_at: str) -> ApplyResult:
         """Change slots of the schedule. ``read_at`` tells on which reading the changes are based."""
-        base = self.snapshot
-        if base is None or base.read_at.isoformat() != read_at or not all(n in base.schedule for n in slots):
-            raise SetupError("outdated")
-        expected = {number: base.schedule[number] for number in slots}
-        changes = {
-            str(number): Change(
-                lambda number=number, slot=slot: _slot_keys(number, slot),
-                lambda snapshot, number=number, slot=slot: _slot_saved(number, slot, snapshot),
-            )
-            for number, slot in slots.items()
-        }
-        return await self._start_applying(changes, expected)
+        return await self.change({str(n): slot_change(n, slot) for n, slot in slots.items()}, read_at)
 
-    async def _start_applying(self, changes, expected=None) -> ApplyResult:
+    async def change(
+        self,
+        changes: Dict[str, Change],
+        read_at: str,
+        mode: Mode = Mode.MAINTENANCE,
+        expected_code: Optional[Tuple[int, str]] = None,
+    ) -> ApplyResult:
+        """Make changes that are based on the reading of ``read_at``."""
+        base = self.snapshot
+        if base is None or base.read_at.isoformat() != read_at:
+            raise SetupError("outdated")
+        expected = {name: change.stored(base) for name, change in changes.items()}
+        if None in expected.values():
+            raise SetupError("outdated")
+        return await self._start_applying(changes, expected, mode, expected_code)
+
+    async def set_user_code(self, position: int, code: str, read_at: str) -> ApplyResult:
+        """Set the code of a user. REMOVE_CODE removes the code and the card."""
+        self.check_user_code(position, code)
+
+        def stored(snapshot: PanelSnapshot) -> Any:
+            entry = snapshot.codes.get(position)
+            if entry is None or None in (entry.has_code, entry.has_card):
+                return None
+            # The central unit knows the code itself.
+            known = self._cu._codes.get(position)
+            return entry.has_code, entry.has_card, known and known.code1
+
+        def allowed(_snapshot: PanelSnapshot) -> bool:
+            self.check_user_code(position, code)
+            return True
+
+        def saved(snapshot: PanelSnapshot) -> Optional[bool]:
+            entry = snapshot.codes.get(position)
+            if entry is None or entry.has_code is None:
+                return None
+            return not entry.has_code and not entry.has_card if code == REMOVE_CODE else snapshot.code_matches
+
+        change = Change(lambda: f"*6{self._cu._master_code}{position:02d}{code}", saved)
+        change.stored, change.allowed = stored, allowed
+        return await self.change({"code": change}, read_at, Mode.NONE, (position, code))
+
+    def check_user_code(self, position: int, code: str) -> None:
+        """Raise if the code is used elsewhere, or if that is not known because something got lost."""
+        codes = self.snapshot.codes if self.snapshot is not None else {}
+        if any(codes.get(n, CodeSetup()).has_code is None for n in range(1, MAX_POSITION + 1)):
+            raise SetupError("read_incomplete")
+        others = (item for number, item in self._cu._codes.items() if number != position)
+        if code == self._cu._master_code or any(code in (item.code1, item.code2) for item in others):
+            raise SetupError("code_in_use")
+
+    async def read_texts(self) -> KeypadTexts:
         if self.busy:
             raise SetupError("busy")
-        self._start(self._apply(changes, expected), applying=True)
+        if not isinstance(self._cu._connection, JablotronConnectionSerial):
+            raise SetupError("texts_need_serial")
+        self._start(self._session(self._read_texts), applying=True)
+        return await asyncio.shield(self._task)
+
+    async def _read_texts(self) -> KeypadTexts:
+        texts = KeypadTexts()
+        self._cu._connection.record_listener = texts.feed
+        try:
+            for group in GROUPS:
+                texts.ended, before = False, texts.received
+                command = JablotronCommand(
+                    name="Read keypad texts",
+                    code=request(group),
+                    accepted_prefix=b"\xec",
+                    max_retries=0,
+                    frame=True,
+                )
+                await self._cu._connection.add_command(command)
+                try:
+                    await self._wait(lambda: texts.ended or self._closing.is_set(), TEXT_TIMEOUT)
+                finally:
+                    command.cancelled = True
+                LOGGER.info(
+                    f"Keypad texts, group {group}: {texts.received - before} records, end: {texts.ended}"
+                )
+                if not texts.ended:
+                    texts.missing.append(group)
+                if self._closing.is_set() or not texts.received:
+                    raise SetupError("no_texts")
+        finally:
+            self._cu._connection.record_listener = None
+        self.texts = texts
+        return texts
+
+    async def _start_applying(
+        self, changes, expected=None, mode: Mode = Mode.MAINTENANCE, expected_code=None
+    ) -> ApplyResult:
+        if self.busy:
+            raise SetupError("busy")
+        self._start(self._apply(changes, expected, mode, expected_code), applying=True)
         return await asyncio.shield(self._task)
 
     def _start(self, work: Awaitable, applying: bool) -> None:
@@ -174,43 +260,59 @@ class PanelSetup:
             raise SetupError("keypad_in_use")
 
     async def _apply(
-        self, changes: Dict[str, Change], expected: Optional[Dict[int, ScheduleSlot]]
+        self,
+        changes: Dict[str, Change],
+        expected: Optional[Dict[str, Any]],
+        mode: Mode,
+        expected_code: Optional[Tuple[int, str]],
     ) -> ApplyResult:
         started: List[str] = []
+        before: Optional[PanelSnapshot] = None
         after: Optional[PanelSnapshot] = None
+        self._interrupted = False
+
+        async def compare() -> None:
+            nonlocal before
+            before = await self._read_settings()
+            now = {name: change.stored(before) for name, change in changes.items()}
+            if None in now.values():
+                raise SetupError("read_incomplete")
+            try:
+                unchanged = now == expected and all(change.allowed(before) for change in changes.values())
+            except SetupError as err:
+                raise SetupError("changed_meanwhile" if err.code == "code_in_use" else err.code) from None
+            if not unchanged:
+                raise SetupError("changed_meanwhile")
 
         async def write() -> None:
             nonlocal after
-            if expected is not None:
-                now = (await self._read_settings()).schedule
-                if not all(number in now for number in expected):
-                    raise SetupError("read_incomplete")
-                if any(now[number] != slot for number, slot in expected.items()):
-                    raise SetupError("changed_meanwhile")
+            if expected is not None and mode is not Mode.NONE:
+                await compare()
             for name, change in changes.items():
                 started.append(name)
                 if not await self._type(change.keys()):
                     # Nobody knows what the panel made of it. Leaving the mode clears unfinished keys.
+                    if mode is Mode.NONE:
+                        await self._leave()
                     return
-            after = await self._read_settings()
+            if mode is not Mode.NONE:
+                after = await self._read_settings()
 
+        if mode is Mode.NONE:
+            # The settings cannot be read outside the modes. This also shows that the master code is right.
+            await self._session(compare)
+            await self._settle()
         problem = None
         try:
-            await self._session(write)
+            await self._session(write, mode)
         except SetupError as err:
             if not started:
                 raise
             problem = err
         if after is None:
-            # The central unit notices later than the connection that the mode was left.
-            await self._wait(
-                lambda: self._closing.is_set()
-                or JablotronState.is_disarmed_state(self._cu._last_state)
-                and not self._cu._connection.keypad_in_use(),
-                IDLE_TIMEOUT,
-            )
+            await self._settle()
             try:
-                after = await self._session(self._read_settings)
+                after = await self._session(lambda: self._read_settings(expected_code))
                 problem = None
             except SetupError as err:
                 # The first problem says more, e.g. that the panel is still in the mode.
@@ -222,25 +324,59 @@ class PanelSetup:
             saved = None if after is None else changes[name].saved(after)
             return "unknown" if saved is None else "saved" if saved else "not_saved"
 
-        return ApplyResult({name: result(name) for name in changes}, problem)
+        results = {name: result(name) for name in changes}
+        if problem is None and self._interrupted and set(results.values()) != {"saved"}:
+            problem = SetupError("keypad_in_use")
+        if problem is None and before is not None and after is not None:
+            requested = {"code:" + str(expected_code[0])} if expected_code else changes
+            accidents = changed_by_accident(before, after, requested)
+            if accidents:
+                LOGGER.warning("Other values of the panel changed too")
+                problem = SetupError("other_values_changed", ", ".join(accidents))
+        return ApplyResult(results, problem)
+
+    async def _settle(self) -> None:
+        """The central unit notices later than the connection that the mode was left."""
+        await self._wait(
+            lambda: self._closing.is_set()
+            or JablotronState.is_disarmed_state(self._cu._last_state)
+            and not self._cu._connection.keypad_in_use(),
+            IDLE_TIMEOUT,
+        )
 
     async def _type(self, keys: str) -> bool:
         """Send one programming sequence, each key once. False if the panel did not confirm it."""
-        # Outside the mode the digits would be taken for an access code.
-        if self._closing.is_set() or not await self._wait(self._in_maintenance, LEAVE_TIMEOUT):
+        # In another mode the digits would mean something else. Outside they would be taken for an access code.
+        if self._closing.is_set() or not await self._wait(self._in_mode, LEAVE_TIMEOUT):
             return False
-        command = await self._cu.send_keypress_sequence(keys, b"\xa1", max_retries=0, from_setup=True)
+        connection = self._cu._connection
+        last_activity = connection._last_keypad_activity
+
+        def abort() -> bool:
+            """Somebody pressed a key, or the mode ended: the rest of the keys would mean something else."""
+            if connection._last_keypad_activity != last_activity:
+                self._interrupted = True
+                return True
+            return connection._panel_state is not None and not self._in_mode()
+
+        command = await self._cu.send_keypress_sequence(
+            keys, b"\xa1", max_retries=0, from_setup=True, abort=abort
+        )
         try:
-            return (
-                await self._wait(lambda: command._event.is_set() or self._closing.is_set(), SEQUENCE_TIMEOUT)
-                and command._event.is_set()
-                and command._confirmed
-            )
+            await self._wait(lambda: command._event.is_set() or self._closing.is_set(), SEQUENCE_TIMEOUT)
+            confirmed = command._event.is_set() and command._confirmed
+            if not confirmed:
+                # The answers tell what this panel does differently. They contain no keys.
+                answers = " ".join(f"{answer:02x}" for answer in command.answers) or "none"
+                LOGGER.warning(
+                    f"The panel did not confirm key {command.keys_sent} of {len(keys)}; answers: {answers}"
+                )
+            return confirmed
         finally:
             command.cancelled = True
 
-    async def _read_settings(self) -> PanelSnapshot:
-        snapshot = PanelSnapshot()
+    async def _read_settings(self, expected_code: Optional[Tuple[int, str]] = None) -> PanelSnapshot:
+        snapshot = PanelSnapshot(expected_code)
         loop = asyncio.get_running_loop()
         last_record = loop.time()
 
@@ -262,10 +398,11 @@ class PanelSetup:
         self.snapshot = snapshot
         return snapshot
 
-    async def _session(self, work: Callable[[], Awaitable]):
-        """Enter maintenance mode, do the work, and always leave the mode again."""
+    async def _session(self, work: Callable[[], Awaitable], mode: Mode = Mode.MAINTENANCE):
+        """Enter the mode, do the work, and always leave the mode again."""
         if self._refusals >= MAX_REFUSALS:
             raise SetupError("too_many_refusals")
+        code = self._mode_code(mode)
         self._check_ready()
         self._cu.setup_active = True
         try:
@@ -277,28 +414,40 @@ class PanelSetup:
             if not self._disarmed():
                 raise SetupError("not_disarmed")
             self._check_ready()
+            self._mode = mode
+            if mode is Mode.NONE:
+                return await work()
             try:
-                await self._enter()
+                await self._enter(code)
                 return await work()
             finally:
                 await self._leave()
         finally:
             self._cu.setup_active = False
 
-    async def _enter(self) -> None:
+    def _mode_code(self, mode: Mode) -> str:
+        if mode is not Mode.SERVICE:
+            return self._cu._master_code
+        if self.snapshot is not None and self.snapshot.settings.get("697"):
+            raise SetupError("service_needs_both")
+        # The panel sends it together with the user codes.
+        code = self._cu._codes[0].code2 if 0 in self._cu._codes else None
+        if not code or not re.fullmatch("[0-9]{4}", code):
+            raise SetupError("no_service_code")
+        return code
+
+    async def _enter(self, code: str) -> None:
         command = await self._cu.send_keypress_sequence(
-            "*0" + self._cu._master_code, b"\xa1", b"\xb8\xff", max_retries=0, from_setup=True
+            "*0" + code, b"\xa1", b"\xb8\xff", max_retries=0, from_setup=True
         )
 
         def stopped_early() -> bool:
             return command._event.is_set() and not command.all_keys_sent
 
         # The status tells whether it worked; the last beep may get lost.
-        await self._wait(
-            lambda: self._in_maintenance() or self._closing.is_set() or stopped_early(), MODE_TIMEOUT
-        )
+        await self._wait(lambda: self._in_mode() or self._closing.is_set() or stopped_early(), MODE_TIMEOUT)
         command.cancelled = True
-        if self._in_maintenance():
+        if self._in_mode():
             self._refusals = 0
         elif self._closing.is_set():
             raise SetupError("read_incomplete")
@@ -308,8 +457,8 @@ class PanelSetup:
             raise SetupError("panel_unavailable")
         elif self._disarmed():
             self._refusals += 1
-            LOGGER.warning("The panel did not enter maintenance mode")
-            raise SetupError("mode_refused")
+            LOGGER.warning(f"The panel did not enter {self._mode.value} mode")
+            raise SetupError("service_refused" if self._mode is Mode.SERVICE else "mode_refused")
         else:
             raise SetupError("not_disarmed")
 
@@ -338,7 +487,7 @@ class PanelSetup:
         finally:  # also when this is cancelled: the house may be unprotected
             if not left:
                 LOGGER.warning(
-                    "The panel did not confirm that it left maintenance mode; press # on the keypad"
+                    f"The panel did not confirm that it left {self._mode.value} mode; press # on the keypad"
                 )
                 self._on_stuck()
         if not left:
@@ -364,9 +513,15 @@ class PanelSetup:
                 command.cancelled = True
         return False
 
-    def _in_maintenance(self) -> bool:
+    def _in_mode(self) -> bool:
         state = self._cu.fresh_panel_state
-        return state is not None and bool(JablotronState.is_maintenance_state(state))
+        if state is None:
+            return False
+        if self._mode is Mode.NONE:
+            return self._disarmed()
+        if self._mode is Mode.SERVICE:
+            return bool(JablotronState.is_service_state(state))
+        return bool(JablotronState.is_maintenance_state(state))
 
     def _left_mode(self) -> bool:
         # Not "disarmed": somebody may have armed the system meanwhile.

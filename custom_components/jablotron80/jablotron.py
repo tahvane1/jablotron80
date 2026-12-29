@@ -738,6 +738,13 @@ class JablotronCommand:
     cancelled: bool = False
     # Whether the last key was sent. The sending stops at the first key that gets no answer.
     all_keys_sent: bool = False
+    keys_sent: int = 0
+    # A frame of a computer (serial cable only) instead of keys. It is written in one piece.
+    frame: bool = False
+    # Asked before every key. True ends the sequence, e.g. because the panel left the expected mode.
+    abort: Optional[Callable[[], bool]] = None
+    # Beeps of the panel since the last key, for the log when a key was not confirmed.
+    answers: List[int] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self._event = asyncio.Event()
@@ -795,6 +802,7 @@ class JablotronConnection:
         self._own_keypresses = {}  # key byte -> time we last sent it
         # #153/#167 (heifisch): de-duplicate the repeated detail query so it
         # doesn't pile up behind itself and block disarm.
+        self.record_listener: Optional[Callable[[bytes], None]] = None  # gets everything that is received
         self._cmd_list = []
         self._send_cmd = None
 
@@ -910,6 +918,9 @@ class JablotronConnection:
             self._last_data_time = time.monotonic()
             self._note_panel_state(records)
             self._note_keypad_activity(records)
+            if self.record_listener is not None:
+                for record in records:
+                    self.record_listener(bytes(record))
         await self._output_q.put(records)
         # self._log_detail(f"Forwarding {len(records)} records")
         self._messages.set()
@@ -1022,22 +1033,28 @@ class JablotronConnection:
                         if send_cmd.cancelled:
                             break
 
-                        for i in range(len(send_cmd.code)):
-                            if send_cmd.cancelled:
+                        last = 0 if send_cmd.frame else len(send_cmd.code) - 1
+                        for i in range(last + 1):
+                            if send_cmd.cancelled or send_cmd.abort is not None and send_cmd.abort():
                                 accepted = False
                                 break
-                            accepted_prefix = (
-                                send_cmd.accepted_prefix if i == len(send_cmd.code) - 1 else b"\xa0\xff"
-                            )
+                            accepted_prefix = send_cmd.accepted_prefix if i == last else b"\xa0\xff"
 
                             if send_cmd.code is not None:
-                                cmd = self._get_cmd(send_cmd.code[i].to_bytes(1, byteorder="big"))
+                                cmd = (
+                                    send_cmd.code
+                                    if send_cmd.frame
+                                    else self._get_cmd(send_cmd.code[i].to_bytes(1, byteorder="big"))
+                                )
                                 LOGGER.debug(f"Sending keypress, sequence:{i}")
                                 self._panel_state = None
-                                self._note_own_keypress(send_cmd.code[i])
+                                if not send_cmd.frame:
+                                    self._note_own_keypress(send_cmd.code[i])
                                 await asyncio.to_thread(self._connection.write, cmd)
                                 LOGGER.debug(f"keypress sent, sequence:{i}")
-                                send_cmd.all_keys_sent = i == len(send_cmd.code) - 1
+                                send_cmd.all_keys_sent = i == last
+                                send_cmd.keys_sent = i + 1
+                                send_cmd.answers = []
 
                             found = await self.read_until_found(accepted_prefix)
                             if found:
@@ -1052,7 +1069,7 @@ class JablotronConnection:
                         if not accepted and send_cmd.purpose is not None:
                             # #181: the panel's answer was missed. Its state tells whether the
                             # keys did their job; only repeat them if they surely did not.
-                            all_keys_sent = i == len(send_cmd.code) - 1
+                            all_keys_sent = i == last
                             if not send_cmd.achieved(state_before, self._panel_state):
                                 await self._clear_key_entry()
                             if send_cmd.achieved(state_before, self._panel_state):
@@ -1123,6 +1140,8 @@ class JablotronConnection:
             await self._forward_records(records_tmp)
             for record in records_tmp:
                 LOGGER.debug(f"record:{i}:{format_log_packet(record)}")
+                if self._send_cmd is not None and len(record) == 2 and record[0] >> 4 in (0xA, 0xB):
+                    self._send_cmd.answers.append(record[0])
                 if record.startswith(prefix):
                     return True
         return False
@@ -1453,6 +1472,8 @@ class JablotronMessage:
 
     @staticmethod
     def get_length(main_type: str, record: bytes) -> int:
+        if record[0] == 0xEC and len(record) > 4 and 0x20 <= record[1] <= 0x27:
+            return len(record)  # keypad text of any length
         length = None
         try:
             length = JablotronMessage._LENGTHS[record[0]]
@@ -1923,7 +1944,8 @@ class JA80CentralUnit(object):
             device.type = value["type"]
             device.serial_number = value["serial_number"]
             device._reaction = value["reaction"]
-            device.zone = self.get_zone(value["zone"])
+            # unknown if the panel did not send it when the device was added
+            device.zone = self.get_zone(value["zone"]) if value["zone"] in (1, 2, 3) else None
             device.model = value["model"]
             device.manufacturer = value["manufacturer"]
         for key, value in codes.items():
@@ -3249,11 +3271,15 @@ class JA80CentralUnit(object):
                     code1 = "".join(map(lambda x: hex(x)[2:], data[5:9]))
                     code.code1 = code1
                     code.enabled = True
+                else:
+                    code.code1 = None  # removed at the keypad
                 # code_2 9-12
                 code2 = "".join(map(lambda x: hex(x)[2:], data[9:13]))
                 if not code2 == "ffff":
                     code.code2 = code2
                     code.enabled = True
+                else:
+                    code.code2 = None
                 # crc = data[13]
                 pass
             elif setting_type_2 == 0x04:
@@ -3498,6 +3524,7 @@ class JA80CentralUnit(object):
         max_retries: int = 2,
         purpose: str = None,
         from_setup: bool = False,
+        abort: Callable[[], bool] = None,
     ) -> JablotronCommand:
         if self.setup_active and not from_setup:
             raise JablotronException("The alarm panel is being configured. Try again when it is finished.")
@@ -3523,6 +3550,7 @@ class JA80CentralUnit(object):
             complete_prefix=complete_prefix,
             max_retries=max_retries,
             purpose=purpose,
+            abort=abort,
         )
         await self._connection.add_command(command)
         return command

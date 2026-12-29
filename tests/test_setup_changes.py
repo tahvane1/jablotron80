@@ -177,8 +177,8 @@ def test_nothing_is_typed_outside_the_mode():
     async def scenario(unit, setup, stuck):
         original = setup._enter
 
-        async def enter():
-            await original()
+        async def enter(code):
+            await original(code)
             panel.state = DISARMED  # somebody pressed # at the keypad
             await _until(lambda: unit.fresh_panel_state == DISARMED)
 

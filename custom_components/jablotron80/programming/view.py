@@ -4,8 +4,26 @@ from typing import Any, Dict, Optional
 
 from ..const import CONFIGURATION_REQUIRE_CODE_TO_ARM
 from ..jablotron import JA80CentralUnit
-from .devices import DEVICE_TYPES, configured_devices, default_type, panel_devices
-from .registry import REACTIONS, SETTINGS, schedule_action_text, schedule_choices, section_text, value_text
+from .devices import (
+    DEVICE_TYPES,
+    configured_codes,
+    configured_devices,
+    default_code_name,
+    default_type,
+    panel_devices,
+)
+from .registry import (
+    PG_CONTROL,
+    REACTIONS,
+    SETTINGS,
+    schedule_action_text,
+    schedule_choices,
+    section_choices,
+    section_text,
+    setting_choices,
+    setting_warning,
+    value_text,
+)
 from .snapshot import MAX_POSITION, SCHEDULE_SLOTS, CodeSetup, DeviceSetup, PanelSnapshot
 
 
@@ -17,6 +35,8 @@ def _known(text: Optional[str], value: Optional[int]) -> Optional[str]:
 
 def _reaction_and_section(item) -> Dict[str, Optional[str]]:
     return {
+        "reaction_value": item.reaction,
+        "section_value": item.section,
         "reaction": _known(REACTIONS.get(item.reaction), item.reaction),
         "section": _known(section_text(item.reaction, item.section), item.section),
     }
@@ -44,6 +64,10 @@ def describe(cu: JA80CentralUnit, snapshot: PanelSnapshot) -> Dict[str, Any]:
                 "value": value,
                 "text": None if value is None else value_text(record, value, snapshot.settings),
                 "note": _note(cu, record, value),
+                "choices": [
+                    {"value": choice, "text": text, "warning": setting_warning(record, choice)}
+                    for choice, text in setting_choices(record, snapshot.settings).items()
+                ],
             }
         )
 
@@ -74,21 +98,28 @@ def describe(cu: JA80CentralUnit, snapshot: PanelSnapshot) -> Dict[str, Any]:
                 "in_panel": False,
                 "model": stored["model"] or "",
                 "serial": stored["serial_number"],
+                "reaction_value": None,
+                "section_value": None,
                 "reaction": None,
                 "section": None,
             }
         )
     devices.sort(key=lambda item: item["id"])
 
+    configured = configured_codes(cu._config)
     codes = []
-    for position, item in sorted(snapshot.codes.items()):
-        if not (item.has_code or item.has_card):
+    for position in sorted({*snapshot.codes, *(n for n in configured if 1 <= n <= MAX_POSITION)}):
+        item = snapshot.codes.get(position, CodeSetup())
+        in_panel = bool(item.has_code or item.has_card)
+        if not in_panel and position not in configured:
             continue
         known = cu._codes.get(position)
         codes.append(
             {
                 "id": position,
-                "name": (known and known.name) or "",
+                "name": (known and known.name) or default_code_name(position),
+                "in_ha": position in configured,
+                "in_panel": in_panel,
                 "has_code": item.has_code,
                 "has_card": item.has_card,
                 **_reaction_and_section(item),
@@ -121,6 +152,11 @@ def describe(cu: JA80CentralUnit, snapshot: PanelSnapshot) -> Dict[str, Any]:
             for slot, item in sorted(snapshot.schedule.items())
         ],
         "devices": devices,
+        "reactions": [{"value": value, "text": text} for value, text in REACTIONS.items()],
+        # for PG control the same digit selects the outputs
+        "sections": [{"value": value, "text": text} for value, text in section_choices(1).items()],
+        "outputs": [{"value": value, "text": text} for value, text in section_choices(PG_CONTROL).items()],
+        "pg_control": PG_CONTROL,
         "device_types": [{"value": value, "text": text} for value, text in DEVICE_TYPES.items()],
         "codes": codes,
         "missing": missing,

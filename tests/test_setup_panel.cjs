@@ -21,13 +21,13 @@ class Node {
 function text(value) { const node = new Node('#text'); node.textContent = value; return node; }
 
 const classes = new Map(), timers = [];
-let confirmed = true, questions = [], backs = 0;
+let confirmed = true, questions = [], backs = 0, prompted = null;
 const location = {search: ''};
 vm.runInNewContext(fs.readFileSync('custom_components/jablotron80/frontend/jablotron-setup-panel.js', 'utf8'), {
   HTMLElement: class extends Node { constructor() { super('host'); } },
   customElements: {get: name => classes.get(name), define: (name, cls) => classes.set(name, cls)},
   document: {createElement: tag => new Node(tag)},
-  window: {confirm: question => { questions.push(question); return confirmed; }, location, history: {back: () => { backs++; }}},
+  window: {prompt: () => prompted, confirm: question => { questions.push(question); return confirmed; }, location, history: {back: () => { backs++; }}},
   setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout: id => { timers[id - 1] = null; },
   CustomEvent: class { constructor(type) { this.type = type; } }, Date, Intl, URLSearchParams,
 });
@@ -35,16 +35,18 @@ const pause = () => new Promise(resolve => setImmediate(resolve));
 const SNAPSHOT = {
   read_at: '2026-12-29T10:00:00+00:00', wired_inputs: 14,
   settings: [
-    {record: '20', group: 'Delays and alarm', name: 'Exit delay', value: 3, text: '30 s', note: 'Told by Home Assistant.'},
-    {record: '21', group: 'Delays and alarm', name: 'Entrance delay', value: null, text: null},
-    {record: '30', group: 'Arming', name: 'Arm without a code', value: 7, text: null},
+    {record: '20', group: 'Delays and alarm', name: 'Exit delay', value: 3, text: '30 s', note: 'Told by Home Assistant.', choices: [{value: 3, text: '30 s', warning: null}, {value: 4, text: '40 s', warning: 'Careful.'}]},
+    {record: '21', group: 'Delays and alarm', name: 'Entrance delay', value: null, text: null, note: null, choices: []},
+    {record: '30', group: 'Arming', name: 'Arm without a code', value: 7, text: null, note: null, choices: []},
   ],
   clock: '2026-01-02T18:44', clock_minutes_off: -519618,
   schedule_choices: [{value: 0, text: 'Nothing'}, {value: 1, text: 'Arm all'}, {value: 2, text: 'Disarm all'}],
   schedule: [{slot: 1, value: 0, action: 'Nothing', time: '00:00'}, {slot: 2, value: 1, action: 'Arm all', time: '22:30'}],
+  reactions: [{value: 1, text: 'Natural'}, {value: 8, text: 'PG control'}], pg_control: 8,
+  sections: [{value: 1, text: 'A'}, {value: 3, text: 'C'}], outputs: [{value: 1, text: 'PGX'}, {value: 3, text: 'PGX and PGY'}],
   device_types: [{value: 'keypad', text: 'Keypad'}, {value: 'other', text: 'Other'}],
-  devices: [{id: 5, name: '<img src=x>', type: 'keypad', in_ha: true, in_panel: true, model: 'JA-81F', serial: '04743821', reaction: 'Natural', section: 'C'}],
-  codes: [{id: 7, name: 'Anna', has_code: true, has_card: false, reaction: null, section: 'A'}],
+  devices: [{id: 5, name: '<img src=x>', type: 'keypad', in_ha: true, in_panel: true, model: 'JA-81F', serial: '04743821', reaction: 'Natural', section: 'C', reaction_value: 1, section_value: 3}],
+  codes: [{id: 7, name: 'Anna', has_code: true, has_card: false, in_ha: true, in_panel: true, reaction: null, section: 'A', reaction_value: null, section_value: 1}],
   unrecognised: ['e6 04 02'], missing: {schedule: [], devices: [], codes: []},
 };
 const panels = [{entry_id: 'a', title: 'House'}, {entry_id: 'b', title: 'Garage'}];
@@ -89,7 +91,7 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   assert.equal(page.button('Read from panel').disabled, false);
 
   // values
-  assert.match(page.text(), /Delays and alarm/); assert.match(page.text(), /Exit delay 30 s +Told by Home Assistant/);
+  assert.match(page.text(), /Delays and alarm/); assert.match(page.text(), /Exit delay 30 s 40 s +Told by Home Assistant/);
   assert.match(page.text(), /Entrance delay Not received/); assert.match(page.text(), /Arm without a code Unknown \(7\)/);
   page.button('Clock and schedule').click(); assert.equal(page.button('Clock and schedule').focused, true);
   assert.match(page.text(), /2026-01-02 18:44, 360 d 20 h 18 min behind/);
@@ -112,29 +114,96 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
 
   // choosing the devices of Home Assistant
   const known = SNAPSHOT.devices[0];
-  const found = {id: 6, name: 'wired device 6', type: 'other', in_ha: false, in_panel: true, model: 'wired', serial: null, reaction: 'Natural', section: 'A'};
-  const gone = {...known, id: 8, name: 'Old', in_panel: false, reaction: null, section: null};
+  const found = {id: 6, name: 'wired device 6', type: 'other', in_ha: false, in_panel: true, model: 'wired', serial: null, reaction: 'Natural', section: 'A', reaction_value: 1, section_value: 1};
+  const gone = {...known, id: 8, name: 'Old', in_panel: false, reaction: null, section: null, reaction_value: null, section_value: null};
   const withDevices = devices => ({...SNAPSHOT, devices});
-  hass = hassWith({get: get({snapshot: withDevices([known, found, gone])}), set_devices: async () => ({results: {devices: 'saved'}, problem: null,
+  hass = hassWith({get: get({snapshot: withDevices([known, found, gone])}), choose: async () => ({results: {choice: 'saved'}, problem: null,
     snapshot: withDevices([known, {...found, in_ha: true, name: 'Hall'}])})});
   page = await open(hass); page.button('Devices').click();
   const node = name => page.shadowRoot.all(item => item.attributes['aria-label'] === name)[0];
   const save = () => page.button('Save to Home Assistant');
   assert.match(page.text(), /1 of these devices is not in Home Assistant/); assert.match(page.text(), /Not in the panel any more/);
-  assert.equal(save().disabled, true); assert.equal(node('Name of address 5'), undefined, 'renamed in Home Assistant');
-  const tick = (id, checked) => node(`Address ${id} in Home Assistant`).listeners.change({target: {checked}});
-  tick(6, true); assert.equal(save().disabled, false); assert.equal(node('Name of address 6').disabled, false);
-  tick(6, false); assert.equal(save().disabled, true); assert.equal(node('Type of address 6').disabled, true);
+  assert.equal(save().disabled, true); assert.equal(node('Name of device 5'), undefined, 'renamed in Home Assistant');
+  const tick = (id, checked) => node(`device ${id} in Home Assistant`).listeners.change({target: {checked}});
+  tick(6, true); assert.equal(save().disabled, false); assert.equal(node('Name of device 6').disabled, false);
+  tick(6, false); assert.equal(save().disabled, true); assert.equal(node('Type of device 6').disabled, true);
   tick(6, true); tick(8, false);
-  node('Name of address 6').listeners.input({target: {value: '  '}});
-  save().click(); await pause(); assert.match(page.text(), /Enter a name for address 6/);
-  node('Name of address 6').listeners.input({target: {value: ' Hall '}});
+  node('Name of device 6').listeners.input({target: {value: '  '}});
+  save().click(); await pause(); assert.match(page.text(), /Enter a name for .*6/);
+  node('Name of device 6').listeners.input({target: {value: ' Hall '}});
   confirmed = false; save().click(); await pause(); assert.equal(hass.calls.length, 1); confirmed = true;
-  assert.match(questions.at(-1), /Add:  Hall  \(address 6\)\nRemove: Old \(address 8\)\n\nAutomations/); assert.match(questions.at(-1), /not the panel/);
+  assert.match(questions.at(-1), /Add: Hall \(address 6\)\nRemove: Old \(address 8\)\n\nAutomations/); assert.match(questions.at(-1), /not the panel/);
   save().click(); await pause();
-  assert.equal(JSON.stringify(hass.calls[1]), JSON.stringify({entry_id: 'a', type: 'jablotron80/setup/set_devices', read_at: SNAPSHOT.read_at,
+  assert.equal(JSON.stringify(hass.calls[1]), JSON.stringify({entry_id: 'a', type: 'jablotron80/setup/choose', read_at: SNAPSHOT.read_at,
     devices: [{id: 5, name: '<img src=x>', type: 'keypad'}, {id: 6, name: 'Hall', type: 'other'}]}));
-  assert.match(page.text(), /Devices in Home Assistant: saved/); assert.equal(save().disabled, true); assert.equal(page._deviceEdits.size, 0);
+  assert.match(page.text(), /Home Assistant: saved/); assert.equal(save().disabled, true); assert.equal(page._choices.size, 0);
+
+  // changing the panel: the edits of all tabs go out together
+  hass = hassWith({get: get({snapshot: SNAPSHOT}), panel_code: async () => {}, change: async message => ({problem: null, snapshot: {...SNAPSHOT,
+    settings: [{...SNAPSHOT.settings[0], value: 4, text: '40 s'}, ...SNAPSHOT.settings.slice(1)]},
+    results: Object.fromEntries(message.changes.map(item => [`${item.kind}:${item.id}`, item.kind === 'device' ? 'not_saved' : 'saved']))})});
+  const posts = []; let refusal = null;
+  hass.callApi = async (method, path, body) => { posts.push([method, path, body]); if (refusal) throw {status_code: 400, body: refusal}; return {results: {code: 'saved'}, problem: null, snapshot: SNAPSHOT}; };
+  page = await open(hass);
+  const at = name => page.shadowRoot.all(item => item.attributes['aria-label'] === name)[0];
+  const choose = (name, value) => at(name).listeners.change({target: {value: String(value)}});
+  const changes = () => hass.calls.filter(call => call.type.endsWith('/change'));
+  const toPanel = () => page.shadowRoot.all(item => item.tag === 'button' && /^Write .*to panel$/.test(item.textContent))[0];
+  assert.equal(at('Arm without a code'), undefined, 'cannot be changed'); assert.equal(toPanel().disabled, true);
+  choose('Exit delay', 4); assert.equal(toPanel().disabled, false); choose('Exit delay', 3); assert.equal(toPanel().disabled, true); choose('Exit delay', 4);
+  page.button('Devices').click();
+  choose('Reaction of <img src=x> (address 5)', 8); choose('Section of <img src=x> (address 5)', 1);
+  assert.equal(toPanel().textContent, 'Write 2 changes to panel');
+  toPanel().click(); await pause();
+  assert.match(questions.at(-1), /Exit delay: 30 s → 40 s\n   Careful\.\n<img src=x> \(address 5\): Natural, C → PG control, PGX\n\n.*service mode/s);
+  assert.equal(JSON.stringify(changes()[0].changes), JSON.stringify([{kind: 'setting', id: '20', value: 4}, {kind: 'device', id: 5, reaction: 8, section: 1}]));
+  assert.match(page.text(), /Exit delay: saved/); assert.match(page.text(), /\(address 5\): NOT saved/); assert.equal(page._changes.size, 1);
+  // enrolling and removing
+  const typed = (name, value) => { at(name).value = value; at(name).listeners.input?.({target: {value}}); };
+  typed('Production code', '123'); page.button('Add to panel').click(); assert.match(page.text(), /Enter the 8 digits/); assert.equal(at('Production code').value, '123');
+  typed('Production code', '01234567'); page.button('Add to panel').click(); await pause();
+  assert.equal(JSON.stringify(changes()[1].changes), JSON.stringify([{kind: 'enrol', id: 15, production_code: '01234567'}]));
+  assert.match(page.text(), /Address 15: saved/);
+  prompted = '6'; page.button('Remove from panel…').click(); await pause(); assert.match(page.text(), /nothing was removed/); assert.equal(changes().length, 2);
+  prompted = null; page.button('Remove from panel…').click(); await pause(); assert.equal(changes().length, 2);
+  prompted = '5'; page.button('Remove from panel…').click(); await pause();
+  assert.equal(JSON.stringify(changes()[2].changes), JSON.stringify([{kind: 'enrol', id: 5, production_code: '00000000'}]));
+  // user codes go by POST, never over the WebSocket, and do not stay in the page
+  page.button('Codes').click();
+  typed('New code', '7391'); typed('Repeat the code', '7392'); page.button('Set code').click(); await pause(); assert.match(page.text(), /codes are different/);
+  typed('New code', '7391'); typed('Repeat the code', '7391'); page.button('Set code').click(); await pause();
+  assert.equal(JSON.stringify(posts), JSON.stringify([['POST', 'jablotron80/panel_code', {entry_id: 'a', read_at: SNAPSHOT.read_at, id: 1, code: '7391'}]]));
+  assert.match(page.text(), /Code: saved/); assert.equal(at('New code').value, undefined); assert.doesNotMatch(questions.join(), /7391/); assert.doesNotMatch(JSON.stringify(hass.calls), /7391/);
+  page.button('Remove code and card').click(); await pause(); assert.match(page.text(), /Nothing is set at this position/);
+  choose('Position of the code', 7); at('Position of the code').value = '7'; refusal = {code: 'x', message: 'Somebody is using a keypad.'};
+  page.button('Remove code and card').click(); await pause(); await pause();
+  assert.equal(JSON.stringify(posts[1][2]), JSON.stringify({entry_id: 'a', read_at: SNAPSHOT.read_at, id: 7, code: null})); assert.match(questions.at(-1), /of Anna \(position 7\)/);
+  assert.match(page.text(), /Somebody is using a keypad/);
+
+  // the backup holds what the page shows, and loading it only fills the fields
+  hass = hassWith({get: get({snapshot: {...SNAPSHOT, settings: [{...SNAPSHOT.settings[0], value: 4, text: '40 s'}, SNAPSHOT.settings[1]],
+    schedule: [SNAPSHOT.schedule[0], {...SNAPSHOT.schedule[1], value: 0, action: 'Nothing', time: '00:00'}]}}),
+    read_texts: async () => ({texts: {texts: [{id: 5, text: '<b>HALL</b>'}, {id: 720, text: 'HOME'}], unrecognised: ['ec 78'], missing: [3]}})});
+  page = await open(hass);
+  const link = page.shadowRoot.all(item => item.tag === 'a')[0];
+  assert.equal(link.download, 'alarm-panel-2026-12-29.json');
+  const saved = JSON.parse(decodeURIComponent(link.href.split(',').slice(1).join(',')));
+  assert.equal(saved.settings[0].value, 4); assert.equal(saved.format, 'jablotron80-setup');
+  const load = text => at('Backup file').listeners.change({target: {files: [{text: async () => text}]}});
+  await load('nonsense'); assert.match(page.text(), /not a backup/);
+  await load(JSON.stringify({...saved, settings: [{record: '20', value: 3}, {record: '99', value: 1}, {record: '21', value: 3}],
+    schedule: [{slot: 2, value: 1, time: '22:30'}, {slot: 1, value: 6, time: '01:00'}],
+    devices: [{id: 5, serial: '04743821', reaction_value: 8, section_value: 1}, {id: 6, serial: null, reaction_value: 1, section_value: 1}], codes: []}));
+  assert.match(page.text(), /reactions to change: 2, schedule slots to change: 1\./); assert.match(page.text(), /do not fit this panel: 2\./);
+  assert.equal(at('Exit delay').value, '3'); assert.equal(hass.calls.length, 1, 'nothing was sent');
+  // another device at the address does not get the old reaction
+  page._changes.clear(); await load(JSON.stringify({...saved, settings: [], schedule: [], devices: [{id: 5, serial: '11111111', reaction_value: 8, section_value: 1}], codes: []}));
+  assert.equal(page._changes.size, 0);
+  // keypad texts
+  page.button('Keypad texts').click(); page.button('Read keypad texts').click(); await pause();
+  assert.match(page.text(), /Not received completely: Users/);
+  assert.match(page.text(), /5 <b>HALL<\/b>/); assert.match(page.text(), /720 HOME/); assert.match(page.text(), /ec 78/);
+  assert.equal(page.shadowRoot.all(item => item.tag === 'b').length, 0);
 
   // changing the schedule
   const answers = [];

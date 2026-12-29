@@ -1,10 +1,14 @@
-"""Which of the panel's devices exist in Home Assistant, and how they are stored in the config entry."""
+"""Which of the panel's devices and codes exist in Home Assistant, and how they are stored in the config entry."""
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from ..const import (
+    CONFIGURATION_CENTRAL_SETTINGS,
+    CONFIGURATION_CODES,
     CONFIGURATION_DEVICES,
     CONFIGURATION_NUMBER_OF_WIRED_DEVICES,
+    DEVICE_CONFIGURATION_REQUIRE_CODE_TO_ARM,
+    DEVICE_CONFIGURATION_SYSTEM_MODE,
     DEVICE_CONTROL_PANEL,
     DEVICE_DOOR_OPENING_DETECTOR,
     DEVICE_EMPTY,
@@ -19,8 +23,9 @@ from ..const import (
     DOMAIN,
     MANUFACTURER,
 )
-from ..jablotron import JA80CentralUnit, JablotronConstants, JablotronDevice, wireless_model
-from .snapshot import PanelSnapshot
+from ..credentials import decoded_config, prepare_config
+from ..jablotron import JA80CentralUnit, JablotronCode, JablotronConstants, JablotronDevice, wireless_model
+from .snapshot import MAX_POSITION, PanelSnapshot
 
 # "Empty" means that a device is not added at all.
 DEVICE_TYPES = {value: text for value, text in DEVICES.items() if value != DEVICE_EMPTY}
@@ -60,6 +65,16 @@ def device_config(device: JablotronDevice) -> Dict[str, Any]:
     }
 
 
+def _reported(device: JablotronDevice) -> Dict[str, Any]:
+    """Only what was received. The rest must not replace what is stored."""
+    config = device_config(device)
+    if device.reaction is None:
+        del config["reaction"]
+    if device.zone is None:
+        del config["zone"]
+    return config
+
+
 def number_of_wired_inputs(cu: JA80CentralUnit, snapshot: PanelSnapshot) -> int:
     return snapshot.wired_inputs if snapshot.wired_inputs is not None else cu._max_number_of_wired_devices
 
@@ -79,30 +94,124 @@ def panel_devices(cu: JA80CentralUnit, snapshot: PanelSnapshot) -> List[Jablotro
             device.model = "wired"
         if item.reaction is not None:
             device.reaction = item.reaction
-        if item.section is not None:
+        if item.section in (1, 2, 3):
             device.zone = cu.get_zone(item.section)
         devices.append(device)
     return devices
 
 
-def configured_devices(config: Dict[str, Any]) -> Dict[int, Dict[str, Any]]:
+def _positions(config: Dict[str, Any], key: str) -> Dict[int, Dict[str, Any]]:
     # The keys become strings when Home Assistant stores the entry.
-    return {int(key): value for key, value in config.get(CONFIGURATION_DEVICES, {}).items()}
+    return {int(position): value for position, value in config.get(key, {}).items()}
 
 
-def changed_config(cu: JA80CentralUnit, snapshot: PanelSnapshot, config, chosen: Dict[int, Dict[str, str]]):
-    """New data of the config entry with exactly the chosen devices ({address: {"name", "type"}})."""
-    old = configured_devices(config)
-    known = {device.id: device_config(device) for device in panel_devices(cu, snapshot)}
+def configured_devices(config: Dict[str, Any]) -> Dict[int, Dict[str, Any]]:
+    return _positions(config, CONFIGURATION_DEVICES)
+
+
+def configured_codes(config: Dict[str, Any]) -> Dict[int, Dict[str, Any]]:
+    return _positions(config, CONFIGURATION_CODES)
+
+
+def default_code_name(position: int) -> str:
+    return f"code {position} user"
+
+
+def refreshed_config(cu: JA80CentralUnit, snapshot: PanelSnapshot, config: Dict[str, Any]) -> Dict[str, Any]:
+    """The entry's data with what the panel reports now. Otherwise it would be forgotten by a restart.
+
+    Names and types are the user's, and nothing is added or removed. The codes come from the central unit,
+    because a snapshot has none.
+    """
+    result = {**config, CONFIGURATION_NUMBER_OF_WIRED_DEVICES: number_of_wired_inputs(cu, snapshot)}
+    if "30" in snapshot.settings and "66" in snapshot.settings:
+        result[CONFIGURATION_CENTRAL_SETTINGS] = {
+            DEVICE_CONFIGURATION_REQUIRE_CODE_TO_ARM: snapshot.settings["30"] != 1,
+            DEVICE_CONFIGURATION_SYSTEM_MODE: cu.mode,
+        }
+    known = {device.id: _reported(device) for device in panel_devices(cu, snapshot)}
+    if CONFIGURATION_DEVICES in config:
+        result[CONFIGURATION_DEVICES] = {
+            str(position): {**stored, **known.get(position, {})}
+            for position, stored in configured_devices(config).items()
+        }
+    if CONFIGURATION_CODES in config:
+        result[CONFIGURATION_CODES] = {
+            str(position): {**stored, **_code_config(cu, snapshot, position)}
+            for position, stored in configured_codes(config).items()
+        }
+    return result
+
+
+def _code_config(cu: JA80CentralUnit, snapshot: PanelSnapshot, position: int) -> Dict[str, Any]:
+    entry, code = snapshot.codes.get(position), cu._codes.get(position)
+    if entry is None or entry.has_code is None or code is None:
+        return {}  # got lost on the way, or it is the master and service code
+    return {"reaction": code.reaction, "code1": code.code1, "code2": code.code2}
+
+
+def changed_config(
+    cu: JA80CentralUnit,
+    snapshot: PanelSnapshot,
+    config: Dict[str, Any],
+    devices: Optional[Dict[int, Dict[str, str]]] = None,
+    codes: Optional[Dict[int, Dict[str, str]]] = None,
+) -> Dict[str, Any]:
+    """New data of the entry with exactly the chosen devices ({address: {"name", "type"}}) and codes
+    ({position: {"name"}}). None leaves them as they are. The master and service code always stay."""
+    result = refreshed_config(cu, snapshot, config)
+    if devices is not None:
+        old = configured_devices(result)
+        known = {device.id: device_config(device) for device in panel_devices(cu, snapshot)}
+        result[CONFIGURATION_DEVICES] = {
+            # What was stored is up to date already.
+            str(position): {**known.get(position, {}), **old.get(position, {}), **choice}
+            for position, choice in sorted(devices.items())
+        }
+    if codes is not None:
+        old = configured_codes(result)
+        result[CONFIGURATION_CODES] = {
+            **{str(n): stored for n, stored in old.items() if not 1 <= n <= MAX_POSITION},
+            **{
+                str(position): {
+                    **{"reaction": None, "code1": None, "code2": None},
+                    **old.get(position, {}),
+                    **_code_config(cu, snapshot, position),
+                    **choice,
+                }
+                for position, choice in sorted(codes.items())
+            },
+        }
+    return result
+
+
+async def store_config(hass, entry, change) -> Dict[str, Any]:
+    """Update the entry with change(data). The codes in it stay encrypted if the user wants that."""
+    data = await hass.async_add_executor_job(decoded_config, entry.data, entry.entry_id)
+    changed = change(data)
+    if _with_text_keys(changed) != _with_text_keys(data):
+        prepared = await hass.async_add_executor_job(prepare_config, changed, entry.entry_id, entry.options)
+        hass.config_entries.async_update_entry(entry, data=prepared)
+    return changed
+
+
+def _with_text_keys(config: Dict[str, Any]) -> Dict[str, Any]:
     return {
-        **config,
-        CONFIGURATION_NUMBER_OF_WIRED_DEVICES: number_of_wired_inputs(cu, snapshot),
-        CONFIGURATION_DEVICES: {
-            # What the panel reports is up to date; otherwise keep what is stored.
-            str(position): {**old.get(position, {}), **known.get(position, {}), **choice}
-            for position, choice in sorted(chosen.items())
-        },
+        key: {str(position): item for position, item in value.items()} if isinstance(value, dict) else value
+        for key, value in config.items()
     }
+
+
+def forget_codes(hass, cu: JA80CentralUnit, positions) -> None:
+    """Remove the entities of codes that the user took out."""
+    from homeassistant.helpers import entity_registry as er
+
+    entities = er.async_get(hass)
+    for position in positions:
+        unique_id = f"{DOMAIN}.{cu.serial_port}.{JablotronCode.__name__}.{position}"
+        entity_id = entities.async_get_entity_id("binary_sensor", DOMAIN, unique_id)
+        if entity_id is not None:
+            entities.async_remove(entity_id)
 
 
 def forget_devices(hass, entry_id: str, positions) -> None:

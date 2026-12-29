@@ -168,23 +168,28 @@ def loaded(api, frontend, monkeypatch):  # noqa: F811
                 hass.data[DOMAIN][entry_id] = runtime()
             return hass.loads
 
+    async def run_now(function, *args):
+        return function(*args)
+
+    hass.async_add_executor_job, entry.options, unit._config = run_now, {}, entry.data
     hass.config_entries = Entries()
     hass.data[DOMAIN]["a"][DATA_PANEL_SETUP].snapshot = snapshot
     monkeypatch.setattr(
         api, "forget_devices", lambda _hass, entry_id, positions: hass.removed.append((entry_id, positions))
     )
+    monkeypatch.setattr(api, "forget_codes", lambda _hass, _cu, positions: hass.removed.append(positions))
     hass.entry, hass.snapshot = entry, snapshot
 
     def call(**message):
         message = {
             "id": 1,
-            "type": "jablotron80/setup/set_devices",
+            "type": "jablotron80/setup/choose",
             "entry_id": "a",
             "read_at": snapshot.read_at.isoformat(),
             **message,
         }
         connection = Connection()
-        asyncio.run(api.ws_set_devices(hass, connection, api.ws_set_devices.schema(message)))
+        asyncio.run(api.ws_choose(hass, connection, api.ws_choose.schema(message)))
         return connection
 
     hass.call = call
@@ -193,7 +198,7 @@ def loaded(api, frontend, monkeypatch):  # noqa: F811
 
 def test_choosing_devices_reloads_and_keeps_the_reading(loaded):
     answer = loaded.call(devices=[{"id": 6, "name": " Gate ", "type": "other"}])
-    assert answer.error is None and answer.result["results"] == {"devices": "saved"}
+    assert answer.error is None and answer.result["results"] == {"choice": "saved"}
     assert {item["id"]: item["in_ha"] for item in answer.result["snapshot"]["devices"]}[6] is True
     assert list(loaded.entry.data["devices"]) == ["6"] and loaded.entry.data["devices"]["6"]["name"] == "Gate"
     assert loaded.removed == [("a", {1})] and "setup_panel_keep" not in loaded.data[DOMAIN]
@@ -204,6 +209,26 @@ def test_unknown_address_or_old_reading_changes_nothing(loaded):
     assert loaded.call(devices=[{"id": 9, "name": "x", "type": "other"}]).error[0] == "no_such_device"
     assert loaded.call(devices=[], read_at="2026-01-01T00:00:00+00:00").error[0] == "outdated"
     assert loaded.entry.data is before and loaded.removed == []
+
+
+def test_code_that_was_added_at_the_keypad_can_be_chosen(loaded):
+    unit = loaded.data[DOMAIN]["a"][DATA_JABLOTRON]
+    _read(unit, *_dump(6))
+    listed = {item["id"]: item for item in describe(unit, loaded.snapshot)["codes"]}
+    assert (listed[7]["in_ha"], listed[7]["name"]) == (False, "code 7 user")
+    answer = loaded.call(codes=[{"id": 7, "name": "Anna"}])
+    assert answer.error is None and "4321" not in str(answer.result)
+    stored = loaded.entry.data["codes"]
+    assert (stored["7"]["name"], stored["7"]["code1"], stored["7"]["reaction"]) == ("Anna", "4321", "Natural")
+    assert list(loaded.entry.data["devices"]) == ["1"], "the devices stay as they are"
+    loaded.call(codes=[])
+    assert loaded.entry.data["codes"] == {} and loaded.removed[-1] == {7}
+    assert loaded.call(codes=[{"id": 8, "name": "x"}]).error[0] == "no_such_device"
+
+
+def test_device_that_an_older_version_stored_as_empty_can_stay(loaded):
+    assert loaded.call(devices=[{"id": 1, "name": "Hall", "type": "empty"}]).error is None
+    assert loaded.entry.data["devices"]["1"]["type"] == "empty"
 
 
 def test_failed_reload_is_reported(loaded):
