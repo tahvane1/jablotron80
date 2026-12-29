@@ -176,9 +176,14 @@
             }
         },
         "error": {
+            "invalid_code": "Hlavní kód má přesně čtyři číslice.",
             "settings_unavailable": "Nastavení se nepodařilo načíst. Je systém odjištěný?"
         },
         "abort": {
+            "not_disarmed": "Systém je zajištěný nebo je aktivní poplach. Nejdříve odjistěte celý systém a zkuste to znovu.",
+            "master_code_refused": "Ústředna odmítla hlavní kód. Nejdříve ho ověřte na klávesnici: v odjištěném stavu zadejte *0 a kód, poté režim opusťte klávesou #. Nezkoušejte mnoho kódů: po 10 chybných za sebou ústředna spustí sabotážní poplach.",
+            "service_code": "Toto je servisní kód. Zadejte hlavní kód.",
+            "keys_not_answered": "Ústředna neodpověděla na všechny klávesy, kód tedy nebyl zadán celý. Zkuste to znovu.",
             "cannot_connect": "Z ústředny nepřicházejí žádná data. Zkontrolujte port, kabel a model kabelu.",
             "already_configured": "Jablotron je již nakonfigurovaný",
             "settings_unavailable": "Nastavení se nepodařilo načíst. Je systém odjištěný?"

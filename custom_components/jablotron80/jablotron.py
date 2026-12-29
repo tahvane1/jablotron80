@@ -26,6 +26,9 @@ RECONNECT_BACKOFF_SECONDS = 5
 # keypad beeps (0xA0-0xAF) that we did not cause ourselves mean somebody is using a keypad, so no
 # automatic query is started or sent until the bus has been free of them for this long.
 KEYPAD_HOLDOFF_SECONDS = 10.0
+
+# How long the panel may take to report service or maintenance mode after the code was entered.
+MODE_STATUS_TIMEOUT_SECONDS = 5.0
 # For this long after one of our own key presses, a frame with that same key is taken as its echo and a
 # beep as the panel's answer to it. Any other key is somebody else's, however recently we wrote.
 OWN_KEYPRESS_ECHO_SECONDS = 2.0
@@ -65,8 +68,10 @@ if __name__ == "__main__":
         CABLE_MODEL_JA80T,
     )
     import hid_identity
+    from errors import PanelReadError
 else:
     from . import hid_identity
+    from .errors import PanelReadError
     from .const import (
         CONFIGURATION_SERIAL_PORT,
         CONFIGURATION_NUMBER_OF_WIRED_DEVICES,
@@ -708,6 +713,8 @@ class JablotronCommand:
 
     # #167/#168: automatic background commands that must not be sent while somebody uses a keypad.
     keypad_holdoff: bool = False
+    # Whether the last key was sent. The sending stops at the first key that gets no answer.
+    all_keys_sent: bool = False
 
     def __post_init__(self) -> None:
         self._event = asyncio.Event()
@@ -995,6 +1002,7 @@ class JablotronConnection:
                                 self._note_own_keypress(send_cmd.code[i])
                                 await asyncio.to_thread(self._connection.write, cmd)
                                 LOGGER.debug(f"keypress sent, sequence:{i}")
+                                send_cmd.all_keys_sent = i == len(send_cmd.code) - 1
 
                             found = await self.read_until_found(accepted_prefix)
                             if found:
@@ -3392,22 +3400,40 @@ class JA80CentralUnit(object):
             )
         )
 
-    async def enter_elevated_mode(self, code: str) -> bool:
-        # mode service/maintenance depends on pin send after this
-        if JablotronState.is_elevated_state(self._last_state):
-            # do nothing already on elevated mode
-            pass
-        elif JablotronState.is_disarmed_state(self._last_state):
-            await self.send_keypress_sequence("*0" + code, b"\xa1", b"\xb8\xff")
-        elif self._last_state == JablotronState.BYPASS:
-            await self.send_return_mode_command()
-        elif self._last_state == None:
-            LOGGER.warning(f"Trying to enter elevated mode but not reliable status yet")
-            return False
-        else:
-            LOGGER.error(f"Trying to enter elevated mode but state is {self._last_state:x}")
-            return False
-        return True
+    async def enter_maintenance_mode(self, code: str) -> None:
+        """Enter the master code once. Raises PanelReadError if that did not lead to maintenance mode."""
+        if self._last_state is not None and JablotronState.is_elevated_state(self._last_state):
+            return
+        if not JablotronState.is_disarmed_state(self._last_state):
+            raise PanelReadError("not_disarmed")
+
+        # Never repeated: the panel starts a tamper alarm after 10 wrong codes in a row.
+        command = await self.send_keypress_sequence("*0" + code, b"\xa1", b"\xb8\xff", max_retries=0)
+        await command.wait_for_confirmation()
+        # The status decides, a beep may get lost.
+        state = await self._wait_for_elevated_state() if command.all_keys_sent else None
+        if state is not None and JablotronState.is_maintenance_state(state):
+            return
+
+        # Leaves service mode, or clears the keys that the panel already has.
+        escape = JablotronCommand(
+            name="Esc / back", code=b"\x8e", accepted_prefix=(b"\xa1\xff", b"\xa4\xff"), max_retries=0
+        )
+        await self._connection.add_command(escape)
+        await escape.wait_for_confirmation()
+        if state is not None:
+            raise PanelReadError("service_code")
+        raise PanelReadError("master_code_refused" if command.all_keys_sent else "keys_not_answered")
+
+    async def _wait_for_elevated_state(self) -> Optional[int]:
+        """The state reported after our last key, if it is service or maintenance mode."""
+        deadline = time.monotonic() + MODE_STATUS_TIMEOUT_SECONDS
+        while time.monotonic() < deadline:
+            state = self._connection._panel_state
+            if state is not None and JablotronState.is_elevated_state(state):
+                return state
+            await asyncio.sleep(0.05)
+        return None
 
     async def return_mode(self) -> None:
         if self._last_state == None:
@@ -3418,19 +3444,21 @@ class JA80CentralUnit(object):
             LOGGER.warning(f"Trying to enter normal mode but state is {self.last_state}")
 
     async def read_settings(self) -> bool:
-        if await self.enter_elevated_mode(self._master_code):
-            result = await self.send_settings_command()
-            # Wait until the panel has acknowledged Esc. The config flow shuts the
-            # connection down right after read_settings(); without waiting, the queued
-            # Esc was never sent and the panel stayed in master/maintenance mode.
-            command = await self.send_return_mode_command()
-            try:
-                if not await asyncio.wait_for(command.wait_for_confirmation(), timeout=30):
-                    LOGGER.warning("Panel did not confirm leaving maintenance mode; press # on the keypad")
-            except asyncio.TimeoutError:
-                LOGGER.warning("Timed out leaving maintenance mode; press # on the keypad")
-            return result
-        return False
+        """Read the settings in maintenance mode. Raises PanelReadError if that fails."""
+        await self.enter_maintenance_mode(self._master_code)
+        result = await self.send_settings_command()
+        # Wait until the panel has acknowledged Esc. The config flow shuts the
+        # connection down right after read_settings(); without waiting, the queued
+        # Esc was never sent and the panel stayed in master/maintenance mode.
+        command = await self.send_return_mode_command()
+        try:
+            if not await asyncio.wait_for(command.wait_for_confirmation(), timeout=30):
+                LOGGER.warning("Panel did not confirm leaving maintenance mode; press # on the keypad")
+        except asyncio.TimeoutError:
+            LOGGER.warning("Timed out leaving maintenance mode; press # on the keypad")
+        if not result:
+            raise PanelReadError("settings_unavailable")
+        return True
 
     async def send_keypress_sequence(
         self,
@@ -3440,7 +3468,7 @@ class JA80CentralUnit(object):
         *,
         max_retries: int = 2,
         purpose: str = None,
-    ) -> None:
+    ) -> JablotronCommand:
 
         value = b""
 
@@ -3456,16 +3484,16 @@ class JA80CentralUnit(object):
         if isinstance(accepted_prefix, bytes):
             accepted_prefix = (accepted_prefix,)
 
-        await self._connection.add_command(
-            JablotronCommand(
-                name=f"key sequence {name}",
-                code=value,
-                accepted_prefix=tuple(prefix + b"\xff" for prefix in accepted_prefix),
-                complete_prefix=complete_prefix,
-                max_retries=max_retries,
-                purpose=purpose,
-            )
+        command = JablotronCommand(
+            name=f"key sequence {name}",
+            code=value,
+            accepted_prefix=tuple(prefix + b"\xff" for prefix in accepted_prefix),
+            complete_prefix=complete_prefix,
+            max_retries=max_retries,
+            purpose=purpose,
         )
+        await self._connection.add_command(command)
+        return command
 
     async def shutdown(self) -> None:
         self._connection.shutdown()

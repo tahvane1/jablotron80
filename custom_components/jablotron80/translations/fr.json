@@ -175,9 +175,14 @@
 			}
 		},
 		"error": {
+			"invalid_code": "Le code maître comporte exactement quatre chiffres.",
 			"settings_unavailable": "Impossible de lire les paramètres ! Le système est-il désarmé?"
 		},
 		"abort": {
+			"not_disarmed": "Le système est armé ou en alarme. Désarmez d'abord tout le système, puis réessayez.",
+			"master_code_refused": "La centrale a refusé le code maître. Vérifiez-le d'abord sur le clavier : système désarmé, tapez *0 et le code, puis # pour quitter. N'essayez pas beaucoup de codes : après 10 codes erronés de suite, la centrale déclenche une alarme de sabotage.",
+			"service_code": "C'est le code de service. Saisissez le code maître.",
+			"keys_not_answered": "La centrale n'a pas répondu à toutes les touches, le code n'a donc pas été saisi entièrement. Réessayez.",
 			"cannot_connect": "Aucune donnée reçue de la centrale. Vérifiez le port, le câble et le modèle de câble.",
 			"already_configured": "Jablotron est déjà configuré",
 			"settings_unavailable":  "Impossible de lire les paramètres ! Le système est-il désarmé?"
