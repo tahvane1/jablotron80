@@ -234,6 +234,15 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   assert.deepEqual(JSON.parse(JSON.stringify(hass.calls.at(-1))), {type: 'jablotron80/setup/set_texts', entry_id: 'a', read_at: '2026-12-29T16:00:00+00:00', texts: [{id: 5, text: 'STAIRS'}]});
   assert.match(page.text(), /Text 5: saved/); assert.equal(page._textEdits.size, 0); assert.equal(at('Text 5').value, 'STAIRS');
 
+  // a panel that does not send its texts
+  hass.handlers.read_texts = async () => { throw {code: 'no_texts', message: 'The panel did not send them.'}; };
+  hass.handlers.get = get({snapshot: page._snapshot, texts: {read_at: 'blind', max_length: 16, blind: true, texts: [{id: 5, text: ''}, {id: 720, text: '', about: 'Display'}], unrecognised: [], missing: []}});
+  page.button('Read keypad texts').click(); await pause();
+  assert.match(page.text(), /The panel did not send them/); assert.match(page.text(), /do not confirm it/); assert.match(page.text(), /720 Display/);
+  type('Text 720', 'HOME'); hass.handlers.set_texts = async () => ({results: {720: 'sent'}, problem: null, snapshot: page._snapshot, texts: {...page._texts, texts: [{id: 5, text: ''}, {id: 720, text: 'HOME'}]}});
+  page.button('Send texts to keypads').click(); await pause();
+  assert.match(questions.at(-1), /^720: HOME\n/); assert.match(page.text(), /Text 720: sent to the keypads/); assert.equal(page._textEdits.size, 0);
+
   // changing the schedule
   const answers = [];
   hass = hassWith({get: get({snapshot: SNAPSHOT}), set_schedule: async () => { const next = answers.shift(); if (next.code) throw next; return next; },

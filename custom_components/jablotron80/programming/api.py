@@ -32,7 +32,7 @@ from .devices import (
 from .registry import SETTINGS, schedule_choices
 from .session import REMOVE_CODE, ApplyResult, Mode, SetupError
 from .snapshot import MAX_POSITION, SCHEDULE_SLOTS, ScheduleSlot
-from .texts import MAX_LENGTH
+from .texts import MAX_LENGTH, OTHER_TEXTS
 from .view import describe
 
 LOGGER = logging.getLogger(__package__)
@@ -222,7 +222,11 @@ def _texts(runtime):
     return texts and {
         "read_at": texts.read_at.isoformat(),
         "max_length": MAX_LENGTH,
-        "texts": [{"id": number, "text": text} for number, text in sorted(texts.texts.items())],
+        "blind": texts.blind,
+        "texts": [
+            {"id": number, "text": text, "about": OTHER_TEXTS.get(number)}
+            for number, text in sorted(texts.texts.items())
+        ],
         "unrecognised": texts.unrecognised,
         "missing": texts.missing,
     }

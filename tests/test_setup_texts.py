@@ -192,3 +192,69 @@ def test_texts_that_arrive_no_more_are_unknown(api, monkeypatch):  # noqa: F811
         assert panel.state == DISARMED
 
     _scenario(api, panel, scenario)
+
+
+def _silent(panel, first=10**6):
+    """The panel does not answer the first requests for texts."""
+    original, frames = panel.write, []
+
+    def write(data):
+        if len(data) == 1:
+            return original(data)
+        panel.writes.append(data[0])
+        frames.append(bytes(data))
+        if data[0] == 0xE8:
+            panel.queue.append(rec(0xE5, 0x0B, 0x12, 0x34, 0, 0))
+        elif len(frames) > first:
+            original(data)
+
+    panel.write = write
+    return frames
+
+
+def test_lost_request_is_repeated(api, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(session, "TEXT_TIMEOUT", 0.2)
+    panel = SimulatedPanel()
+    _silent(panel, first=2)
+
+    async def scenario(t):
+        assert (await t.setup.read_texts()).texts[1] == "KITCHEN"
+        assert t.setup.texts.missing == [] and not t.setup.texts.blind
+
+    _scenario(api, panel, scenario)
+
+
+def test_texts_of_a_silent_panel_go_to_the_keypads(api, monkeypatch, caplog):  # noqa: F811
+    monkeypatch.setattr(session, "TEXT_TIMEOUT", 0.2)
+    panel = SimulatedPanel()
+    frames = _silent(panel)
+
+    async def scenario(t):
+        with pytest.raises(session.SetupError) as error:
+            await t.setup.read_texts()
+        assert error.value.code == "no_texts" and panel.state == DISARMED
+        connection = Connection()
+        await api.ws_get(t.hass, connection, {"id": 1, "type": "x"})
+        texts = connection.result["texts"]
+        assert texts["blind"] and {5, 307, 526, 720} <= {item["id"] for item in texts["texts"]}
+        assert all(item["text"] == "" for item in texts["texts"])
+        frames.clear()
+        start = len(panel.writes)
+        answer = (await _write(t, api, texts["read_at"], {5: "KITCHEN", 720: "HOME"})).result
+        assert answer["results"] == {"5": "sent", "720": "sent"} and answer["problem"] is None
+        kitchen, home = write_frame(5, b"KITCHEN"), write_frame(720, b"HOME")
+        assert frames == [bytes.fromhex("E80D22FF"), kitchen, kitchen, home, home]
+        assert [key for key in panel.writes[start:] if key < 0x90] == [*SERVICE_KEYS, 0x8E]
+        shown = {item["id"]: item["text"] for item in answer["texts"]["texts"]}
+        assert shown[5] == "KITCHEN" and shown[526] == ""
+
+    _scenario(api, panel, scenario)
+    assert "No keypad texts in maintenance mode" in caplog.text and "0b 12 34" in caplog.text
+    assert "No keypad texts in service mode" in caplog.text
+
+
+def test_keys_are_never_counted():
+    texts = KeypadTexts()
+    for record in (b"\x81\xff", b"\xa1\xff", b""):
+        texts.feed(record)
+    assert dict(texts.others) == {"a1": 1}

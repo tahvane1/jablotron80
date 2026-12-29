@@ -41,7 +41,7 @@ const READING = 'Reading… Do not use the keypads.';
 const SERVICE_QUESTION = 'The panel must be disarmed. It goes into service mode and does not protect the house for a few minutes. ' +
   'If a monitoring centre is connected, it may be told. Continue?';
 const RESULTS = {
-  saved: 'saved', not_saved: 'NOT saved', not_sent: 'not sent, because an earlier change failed',
+  sent: 'sent to the keypads. Check it there', saved: 'saved', not_saved: 'NOT saved', not_sent: 'not sent, because an earlier change failed',
   unknown: 'unknown. Read the panel again, or check it at the keypad',
 };
 const DISARMING = [2, 5, 6];
@@ -177,7 +177,7 @@ class JablotronSetupPanel extends HTMLElement {
       if (revision !== this._revision) return;
       this._snapshot = answer.snapshot; this._reading = false; this._error = answer.problem;
       if (answer.texts) this._texts = answer.texts;
-      if (Object.values(answer.results).every(result => result === 'saved')) this._draft = {};
+      if (Object.values(answer.results).every(result => ['saved', 'sent'].includes(result))) this._draft = {};
       this._outcome = Object.entries(answer.results).map(([key, result]) => `${names(key)}: ${RESULTS[result]}`);
       this._dropEqualEdits();
     } catch (error) {
@@ -493,7 +493,7 @@ class JablotronSetupPanel extends HTMLElement {
     const old = new Map(this._texts.texts.map(item => [item.id, item.text])), edits = [...this._textEdits].sort(([a], [b]) => a - b);
     const bad = edits.filter(([, text]) => !text.trim() || !/^[ -~]*$/.test(text)).map(([id]) => id);
     if (bad.length) { this._complain(`A text must not be empty, and can have only letters without accents, digits and common signs: ${bad.join(', ')}.`); return; }
-    if (!window.confirm(`${edits.map(([id, text]) => `${id}: ${old.get(id)} → ${text}`).join('\n')}\n\nThis is new and was not tried on many panels: texts can get lost.\n\n${SERVICE_QUESTION}`)) return;
+    if (!window.confirm(`${edits.map(([id, text]) => old.get(id) ? `${id}: ${old.get(id)} → ${text}` : `${id}: ${text}`).join('\n')}\n\n${this._texts.blind ? 'Open the covers of all keypads first. Nobody confirms these texts, so check them at the keypads afterwards.' : 'This is new and was not tried on many panels: texts can get lost.'}\n\n${SERVICE_QUESTION}`)) return;
     this._write({type: 'jablotron80/setup/set_texts', read_at: this._texts.read_at, texts: edits.map(([id, text]) => ({id, text}))}, id => `Text ${id}`);
   }
   _keypadTexts() {
@@ -501,18 +501,21 @@ class JablotronSetupPanel extends HTMLElement {
     const texts = this._texts?.texts || [], groups = [...new Set(texts.map(item => Math.floor(item.id / 100)))];
     const write = el('button', {type: 'button', className: 'primary', click: () => this._writeTexts()});
     const update = () => {
-      write.textContent = this._textEdits.size > 1 ? `Write ${this._textEdits.size} texts to panel` : 'Write texts to panel';
+      write.textContent = `${this._texts?.blind ? 'Send' : 'Write'} ${this._textEdits.size > 1 ? `${this._textEdits.size} ` : ''}texts to ${this._texts?.blind ? 'keypads' : 'panel'}`;
       write.disabled = this._reading || !this._textEdits.size;
     };
     update();
     const row = item => {
       const field = el('input', {type: 'text', value: this._textEdits.get(item.id) ?? item.text, disabled: this._reading, 'aria-label': `Text ${item.id}`,
         maxLength: Math.max(this._texts.max_length, item.text.length), input: event => { this._editText(item, event.target.value); update(); }});
-      return [String(item.id), field, ...([0, 3].includes(Math.floor(item.id / 100)) ? [this._nameOfText(item.id) ?? '–'] : [])];
+      return [item.about ? el('span', {}, String(item.id), el('div', {className: 'note about', textContent: item.about})) : String(item.id), field, ...([0, 3].includes(Math.floor(item.id / 100)) ? [this._nameOfText(item.id) ?? '–'] : [])];
     };
     return [
+      ...(this._texts?.blind ? [el('p', {textContent: 'The panel did not send its texts. Perhaps they are stored only in the keypads, and those cannot be read. ' +
+        'You can still send new texts to the keypads: open their covers so that they are awake, fill in only what you want to change, and write it. ' +
+        'The keypads do not confirm it, so check the texts there.'})] : [
       el('p', {className: 'note', textContent: 'The texts that the keypads show, as stored in the panel. This is new: please check whether they match your keypad.'}),
-      el('p', {className: 'note', textContent: 'A keypad copies the texts while the panel sends them, and only when it is awake: open its cover, then press "Read keypad texts". Do this after changing texts too.'}),
+      el('p', {className: 'note', textContent: 'A keypad copies the texts while the panel sends them, and only when it is awake: open its cover, then press "Read keypad texts". Do this after changing texts too.'})]),
       el('div', {className: 'bar below'}, el('button', {type: 'button', textContent: 'Read keypad texts', disabled: this._reading, click: () => this._readTexts()}),
         ...(texts.some(item => this._nameOfText(item.id) !== undefined) ? [el('button', {type: 'button', textContent: 'Use the names of Home Assistant', disabled: this._reading, click: () => this._takeNames()})] : []),
         ...(texts.length ? [write] : [])),
@@ -532,6 +535,8 @@ class JablotronSetupPanel extends HTMLElement {
       this._texts = answer.texts; this._reading = false; this._dropEqualEdits();
     } catch (error) {
       if (revision !== this._revision) return;
+      await this._load();  // the fields for a panel that does not send its texts
+      if (revision + 1 !== this._revision) return;
       this._fail(error);
     }
     this._render();

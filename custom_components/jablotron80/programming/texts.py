@@ -8,9 +8,15 @@ The frames come from disassembling OLink and have not been seen on a real panel 
     EC 6g ii <text> 00 crc FF       write one text, in service mode
     EC 00 xx .. crc FF              answer to a write: 0 when it was accepted, otherwise the text was refused
 
+    E8 0D crc FF                    who is there? E5 <kind> <version> .. from the panel or a keypad
+
+Not every panel stores the texts. The JA-80K manual says that they are only in the keypads, and OLink then writes the
+same EC 6g frames without reading anything: the keypads take them from the bus, and nobody confirms them.
+
 The number of a text is group x 100 + position: 5 is the name of device 5, 307 that of user 7.
 """
 
+from collections import Counter
 from datetime import datetime
 import re
 from typing import Dict, List, Optional
@@ -20,6 +26,21 @@ from ..jablotron import JablotronMessage
 GROUPS = range(8)
 MAX_LENGTH = 16  # a guess: the width of the keypad's display
 _HEADER = 0xEC
+
+
+# What the names of texts are for, when they cannot be read. Devices and users are added to these.
+OTHER_TEXTS = {
+    201: "Control panel",
+    202: "Service code",
+    204: "Communicator",
+    205: "Keypad",
+    206: "Code of the monitoring centre",
+    300: "Master code",
+    526: "PGX",
+    527: "PGY",
+    720: "Display when nothing else is shown",
+}
+IDENTIFY = bytes.fromhex("E80D22FF")
 
 
 class TextNotPossible(Exception):
@@ -65,9 +86,22 @@ class KeypadTexts:
         self.read_at: Optional[datetime] = None
         self.received = 0
         self.missing: List[int] = []  # groups that did not arrive completely
+        self.blind = False  # the panel does not send its texts, so they are only sent to the keypads
+        self.others: Counter = (
+            Counter()
+        )  # kinds of the other records, to find out what a panel does differently
+        self.identities: List[str] = []  # kind and version of who answered IDENTIFY
 
     def feed(self, record: bytes) -> None:
-        if len(record) < 4 or record[0] != _HEADER or not JablotronMessage.check_crc(record):
+        if (
+            record and record[0] != _HEADER and not 0x80 <= record[0] <= 0x8F
+        ):  # never keys: they can be a code
+            self.others[f"{record[0]:02x}"] += 1
+        if len(record) < 4 or not JablotronMessage.check_crc(record):
+            return
+        if record[0] == 0xE5:
+            self.identities.append(record[1:-2].hex(" "))
+        if record[0] != _HEADER:
             return
         body = record[1:-2]
         if body[0] == 0x40 or 0x60 <= body[0] <= 0x67:

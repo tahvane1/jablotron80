@@ -319,7 +319,7 @@ def test_panel_without_texts_leaves_the_mode(api, monkeypatch):  # noqa: F811
     async def scenario(t):
         with pytest.raises(session.SetupError) as error:
             await t.setup.read_texts()
-        assert error.value.code == "no_texts" and panel.writes.count(0xEC) == 1
+        assert error.value.code == "no_texts" and panel.writes.count(0xEC) == 8
 
     _scenario(api, panel, scenario)
 

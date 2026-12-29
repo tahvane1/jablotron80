@@ -121,6 +121,18 @@ devices and users that Home Assistant has, in capital letters without accents.
 - A keypad copies the texts while the panel sends them, and only when it is awake. If it still shows the old text, open its
   cover and press **Read keypad texts**.
 
+### If the panel does not send its texts
+
+Not every panel stores the keypad texts. According to the JA-80K manual they are only in the keypads, which cannot be read.
+Home Assistant asks several times, also in service mode. If nothing comes, the tab shows empty fields instead:
+
+1. Open the covers of all keypads, so that they are awake. A wireless keypad has to be connected to the bus cable.
+2. Fill in only the texts that you want to change, and press **Send texts to keypads**.
+3. Check the texts at the keypads. They do not confirm anything, so the page can only say **sent**.
+
+The log then has a line with the kinds of the panel's answers and its version. Add it if you report a problem; it contains no
+codes.
+
 ## Choosing the devices and codes in Home Assistant
 
 The panel reports how many wired inputs it has and which wireless devices are enrolled, so Home Assistant does not ask for
