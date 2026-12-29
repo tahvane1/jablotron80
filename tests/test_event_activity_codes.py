@@ -101,5 +101,5 @@ def test_activities_are_named(event_loop_for_setters, caplog, activity, name):
 def test_c5_frame_is_a_known_short_message(caplog):
     with caplog.at_level(logging.DEBUG, logger=jablotron.LOGGER.name):
         kind = jablotron.JablotronMessage.get_message_type_from_record(bytearray(b"\xc5\xff"), "c5 ff")
-    assert kind == jablotron.JablotronMessage.TYPE_PING
+    assert kind == jablotron.JablotronMessage.TYPE_KEYPAD_CONTACT
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
