@@ -64,6 +64,8 @@ class SimulatedPanel:
         self.state = DISARMED
         self.programmed = []
         self.texts = [(1, b"KITCHEN"), (2, b"HALL\xc8"), (307, b"ANNA"), (720, b"HOME")]
+        self.text_answers = {}  # number of a text -> second byte of the answer to a write, None for no answer
+        self.written_texts, self.echo_frames, self.on_text = [], False, lambda number: None
         self.writes, self.typed, self.queue = [], b"", []
 
     @property
@@ -75,6 +77,11 @@ class SimulatedPanel:
         if self.muted:
             return
         if len(data) > 1:  # a frame of a computer
+            if self.echo_frames:
+                self.queue.append(bytes(data))
+            if 0x60 <= data[1] <= 0x67:
+                self._write_text(data)
+                return
             if self.state in (MAINTENANCE, SERVICE) and data == rec(0xEC, 0x40, 0x0C, data[3]):
                 group = data[3]
                 self.queue.extend(rec(0xEC, 0x20 + n // 100, n % 100, *text, 0) for n, text in self.texts if n // 100 == group)
@@ -84,6 +91,19 @@ class SimulatedPanel:
         answer = self._answer(data[0])
         if len(self.writes) not in self.lost_answers:
             self.queue.extend(answer)
+
+    def _write_text(self, data):
+        number, text = (data[1] - 0x60) * 100 + data[2], data[3:-3]
+        assert data == rec(0xEC, data[1], data[2], *text, 0)
+        self.written_texts.append(number)
+        answer = self.text_answers.get(number, 0)
+        if self.state != SERVICE:
+            answer = 1
+        if answer == 0:
+            self.texts = sorted([item for item in self.texts if item[0] != number] + [(number, text)])
+        if answer is not None:
+            self.queue.append(rec(0xEC, 0, answer))
+        self.on_text(number)
 
     def _answer(self, key):
         if key == ESC:

@@ -66,6 +66,9 @@ function select(label, choices, value, disabled, change) {
 const orMissing = value => value === null || value === undefined ? missing() : String(value);
 const yesOrDash = value => value === null || value === undefined ? missing() : value ? 'Yes' : '–';
 
+// "Söögituba" -> "SOOGITUBA": the keypads have capital letters without accents
+const keypadText = name => name.toUpperCase().normalize('NFD').replace(/[^ -~]/g, '').replace(/\s+/g, ' ');
+
 function table(headings, rows) {
   return el('div', {className: 'scroll'}, el('table', {},
     el('thead', {}, el('tr', {}, ...headings.map(text => el('th', {scope: 'col', textContent: text})))),
@@ -119,6 +122,7 @@ class JablotronSetupPanel extends HTMLElement {
     this._draft = {};  // what was typed into the forms, because a message builds them anew. Never a PIN.
     this._changes = new Map();  // "setting:20", "device:5" or "code:7" -> new value(s) for the panel
     this._edits = new Map();  // slot -> {value, time}, only what differs from the panel
+    this._textEdits = new Map();  // number of a keypad text -> new text
     this._revision = 0;  // answers for an earlier selection are ignored
     this._timer = null;
   }
@@ -169,6 +173,7 @@ class JablotronSetupPanel extends HTMLElement {
       const answer = await send({entry_id: this._entry, ...message});
       if (revision !== this._revision) return;
       this._snapshot = answer.snapshot; this._reading = false; this._error = answer.problem;
+      if (answer.texts) this._texts = answer.texts;
       if (Object.values(answer.results).every(result => result === 'saved')) this._draft = {};
       this._outcome = Object.entries(answer.results).map(([key, result]) => `${names(key)}: ${RESULTS[result]}`);
       this._dropEqualEdits();
@@ -228,6 +233,10 @@ class JablotronSetupPanel extends HTMLElement {
     for (const [key, value] of [...this._changes]) {
       const item = this._item(key);
       if (item) this._change(key, item, value); else this._changes.delete(key);
+    }
+    for (const [id, text] of [...this._textEdits]) {
+      const item = this._texts?.texts.find(entry => entry.id === id);
+      if (item) this._editText(item, text); else this._textEdits.delete(id);
     }
   }
   _schedule(data) {
@@ -436,15 +445,60 @@ class JablotronSetupPanel extends HTMLElement {
       }}))] : []),
     ];
   }
+  _editText(item, text) {
+    if (text === item.text) this._textEdits.delete(item.id); else this._textEdits.set(item.id, text);
+  }
+  // Devices are 1–50 and users 301–350; the rest has no counterpart in Home Assistant.
+  _nameOfText(id) {
+    const group = Math.floor(id / 100), number = id % 100, data = this._snapshot;
+    if (!number || (group !== 0 && group !== 3)) return undefined;
+    const item = (group ? data.codes : data.devices).find(entry => entry.id === number);
+    return item?.in_ha ? item.name : undefined;
+  }
+  _takeNames() {
+    let left = 0;
+    for (const item of this._texts.texts) {
+      const name = this._nameOfText(item.id);
+      if (name === undefined) continue;
+      const text = keypadText(name).slice(0, this._texts.max_length).trim();
+      if (text) this._editText(item, text); else left++;
+    }
+    this._error = null;
+    this._outcome = [`In the fields now: texts to change: ${this._textEdits.size}. Nothing was sent yet. Long names were cut, so check them.`,
+      ...(left ? [`Left out, because the keypads cannot show these letters: ${left}.`] : [])];
+    this._render(); this._showStatus();
+  }
+  _writeTexts() {
+    if (this._reading || !this._textEdits.size) return;
+    const old = new Map(this._texts.texts.map(item => [item.id, item.text])), edits = [...this._textEdits].sort(([a], [b]) => a - b);
+    const bad = edits.filter(([, text]) => !text.trim() || !/^[ -~]*$/.test(text)).map(([id]) => id);
+    if (bad.length) { this._complain(`A text must not be empty, and can have only letters without accents, digits and common signs: ${bad.join(', ')}.`); return; }
+    if (!window.confirm(`${edits.map(([id, text]) => `${id}: ${old.get(id)} → ${text}`).join('\n')}\n\nThis is new and was not tried on many panels: texts can get lost.\n\n${SERVICE_QUESTION}`)) return;
+    this._write({type: 'jablotron80/setup/set_texts', read_at: this._texts.read_at, texts: edits.map(([id, text]) => ({id, text}))}, id => `Text ${id}`);
+  }
   _keypadTexts() {
     const names = ['Devices', '', 'Panel, service code and communicator', 'Users', 'Status', 'Events and outputs', 'SMS', 'Display'];
-    const groups = [...new Set((this._texts?.texts || []).map(item => Math.floor(item.id / 100)))];
+    const texts = this._texts?.texts || [], groups = [...new Set(texts.map(item => Math.floor(item.id / 100)))];
+    const write = el('button', {type: 'button', className: 'primary', click: () => this._writeTexts()});
+    const update = () => {
+      write.textContent = this._textEdits.size > 1 ? `Write ${this._textEdits.size} texts to panel` : 'Write texts to panel';
+      write.disabled = this._reading || !this._textEdits.size;
+    };
+    update();
+    const row = item => {
+      const field = el('input', {type: 'text', value: this._textEdits.get(item.id) ?? item.text, disabled: this._reading, 'aria-label': `Text ${item.id}`,
+        maxLength: Math.max(this._texts.max_length, item.text.length), input: event => { this._editText(item, event.target.value); update(); }});
+      return [String(item.id), field, ...([0, 3].includes(Math.floor(item.id / 100)) ? [this._nameOfText(item.id) ?? '–'] : [])];
+    };
     return [
-      el('p', {className: 'note', textContent: 'The texts that the keypads show, as stored in the panel. They can only be read for now. This is new: please check whether they match your keypad. Keypads that are awake may copy the texts while they are read.'}),
-      el('div', {className: 'bar below'}, el('button', {type: 'button', textContent: 'Read keypad texts', disabled: this._reading, click: () => this._readTexts()})),
+      el('p', {className: 'note', textContent: 'The texts that the keypads show, as stored in the panel. This is new: please check whether they match your keypad.'}),
+      el('p', {className: 'note', textContent: 'A keypad copies the texts while the panel sends them, and only when it is awake: open its cover, then press "Read keypad texts". Do this after changing texts too.'}),
+      el('div', {className: 'bar below'}, el('button', {type: 'button', textContent: 'Read keypad texts', disabled: this._reading, click: () => this._readTexts()}),
+        ...(texts.some(item => this._nameOfText(item.id) !== undefined) ? [el('button', {type: 'button', textContent: 'Use the names of Home Assistant', disabled: this._reading, click: () => this._takeNames()})] : []),
+        ...(texts.length ? [write] : [])),
       ...(this._texts?.missing.length ? [el('p', {className: 'error', textContent: `Not received completely: ${this._texts.missing.map(group => names[group] || `Group ${group}`).join('; ')}.`})] : []),
       ...groups.flatMap(group => [el('h2', {textContent: names[group] || `Group ${group}`}),
-        table(['Number', 'Text'], this._texts.texts.filter(item => Math.floor(item.id / 100) === group).map(item => [String(item.id), item.text]))]),
+        table(['Number', 'Text', ...([0, 3].includes(group) ? ['In Home Assistant'] : [])], texts.filter(item => Math.floor(item.id / 100) === group).map(row))]),
       ...(this._texts?.unrecognised.length ? [el('h2', {textContent: 'Not recognised'}), el('pre', {textContent: this._texts.unrecognised.join('\n')})] : []),
     ];
   }
@@ -455,7 +509,7 @@ class JablotronSetupPanel extends HTMLElement {
     try {
       const answer = await this._hass.callWS({type: 'jablotron80/setup/read_texts', entry_id: this._entry});
       if (revision !== this._revision) return;
-      this._texts = answer.texts; this._reading = false;
+      this._texts = answer.texts; this._reading = false; this._dropEqualEdits();
     } catch (error) {
       if (revision !== this._revision) return;
       this._fail(error);
@@ -497,9 +551,14 @@ class JablotronSetupPanel extends HTMLElement {
       if (!item || !number(old.value) || !/^\d\d:\d\d$/.test(old.time)) { skipped++; continue; }
       if (data.schedule_choices.some(choice => choice.value === old.value)) this._edit(item, {value: old.value, time: old.time}); else skipped++;
     }
+    for (const old of (this._texts && file.texts) || []) {
+      const item = this._texts.texts.find(entry => entry.id === old.id);
+      if (item && typeof old.text === 'string' && old.text.trim()) this._editText(item, old.text); else skipped++;
+    }
     this._error = null;
-    this._outcome = [`In the fields now: settings and reactions to change: ${this._changes.size}, schedule slots to change: ${this._edits.size}. Nothing was sent yet.`,
-      'Write the settings and reactions with "Write to panel", and the schedule on its own tab. Codes, new devices and keypad texts are not restored.',
+    this._outcome = [`In the fields now: settings and reactions to change: ${this._changes.size}, schedule slots to change: ${this._edits.size}, keypad texts to change: ${this._textEdits.size}. Nothing was sent yet.`,
+      'Write the settings and reactions with "Write to panel", and the schedule and the keypad texts on their own tabs. Codes and new devices are not restored.',
+      ...(file.texts?.length && !this._texts ? ['Read the keypad texts first, then load the backup again to restore them too.'] : []),
       ...(skipped ? [`Left out, because they do not fit this panel: ${skipped}.`] : [])];
     this._render(); this._showStatus();
   }
@@ -556,7 +615,7 @@ class JablotronSetupPanel extends HTMLElement {
     this._error = typeof text === 'string' ? text : 'Connection to Home Assistant was lost. Try again.';
   }
   _select(entry) {
-    this._entry = entry; this._snapshot = null; this._texts = null; this._outcome = null; this._edits.clear(); this._choices.clear(); this._changes.clear(); this._draft = {}; this._reading = false; this._error = null; this._loaded = false;
+    this._entry = entry; this._snapshot = null; this._texts = null; this._outcome = null; this._edits.clear(); this._choices.clear(); this._changes.clear(); this._textEdits.clear(); this._draft = {}; this._reading = false; this._error = null; this._loaded = false;
     this._render(); this._load();
   }
 

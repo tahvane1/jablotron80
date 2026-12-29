@@ -32,6 +32,7 @@ from .devices import (
 from .registry import SETTINGS, schedule_choices
 from .session import REMOVE_CODE, ApplyResult, Mode, SetupError
 from .snapshot import MAX_POSITION, SCHEDULE_SLOTS, ScheduleSlot
+from .texts import MAX_LENGTH
 from .view import describe
 
 LOGGER = logging.getLogger(__package__)
@@ -189,9 +190,38 @@ async def ws_read_texts(hass, connection, msg):
     await _run(hass, connection, msg, read_texts)
 
 
+_TEXT = vol.Schema(
+    {
+        vol.Required("id"): vol.All(int, vol.Range(min=0, max=799)),
+        vol.Required("text"): vol.All(str, vol.Length(max=200)),
+    }
+)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "jablotron80/setup/set_texts",
+        vol.Required("entry_id"): str,
+        vol.Required("read_at"): str,
+        vol.Required("texts"): vol.All([_TEXT], vol.Length(min=1, max=800)),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_set_texts(hass, connection, msg):
+    async def set_texts(runtime):
+        new = {item["id"]: item["text"] for item in msg["texts"]}
+        applied = await runtime[DATA_PANEL_SETUP].write_texts(new, msg["read_at"])
+        return {**_answer(runtime, applied), "texts": _texts(runtime)}
+
+    await _run(hass, connection, msg, set_texts)
+
+
 def _texts(runtime):
     texts = runtime[DATA_PANEL_SETUP].texts
     return texts and {
+        "read_at": texts.read_at.isoformat(),
+        "max_length": MAX_LENGTH,
         "texts": [{"id": number, "text": text} for number, text in sorted(texts.texts.items())],
         "unrecognised": texts.unrecognised,
         "missing": texts.missing,
@@ -414,4 +444,5 @@ def async_setup_api(hass) -> None:
     websocket_api.async_register_command(hass, ws_change)
     websocket_api.async_register_command(hass, ws_choose)
     websocket_api.async_register_command(hass, ws_read_texts)
+    websocket_api.async_register_command(hass, ws_set_texts)
     hass.http.register_view(PanelCodeView(hass))

@@ -1048,8 +1048,8 @@ class JablotronConnection:
                                 )
                                 LOGGER.debug(f"Sending keypress, sequence:{i}")
                                 self._panel_state = None
-                                if not send_cmd.frame:
-                                    self._note_own_keypress(send_cmd.code[i])
+                                # The first byte of a frame is no key, but beeps after it are the answer to it.
+                                self._note_own_keypress(send_cmd.code[i])
                                 await asyncio.to_thread(self._connection.write, cmd)
                                 LOGGER.debug(f"keypress sent, sequence:{i}")
                                 send_cmd.all_keys_sent = i == last
@@ -1472,8 +1472,10 @@ class JablotronMessage:
 
     @staticmethod
     def get_length(main_type: str, record: bytes) -> int:
-        if record[0] == 0xEC and len(record) > 4 and 0x20 <= record[1] <= 0x27:
-            return len(record)  # keypad text of any length
+        if record[0] == 0xEC and len(record) > 4:
+            # keypad texts of any length, or the echo of a frame that we wrote
+            if 0x20 <= record[1] <= 0x27 or record[1] == 0x40 or 0x60 <= record[1] <= 0x67:
+                return len(record)
         length = None
         try:
             length = JablotronMessage._LENGTHS[record[0]]

@@ -108,7 +108,7 @@ def test_both_commands_require_admin_and_are_registered_once(api):
     hass = _hass()
     api.async_setup_api(hass)
     api.async_setup_api(hass)
-    assert api.stub.registered == [api.ws_get, api.ws_read, api.ws_set_clock, api.ws_set_schedule, api.ws_change, api.ws_choose, api.ws_read_texts]
+    assert api.stub.registered == [api.ws_get, api.ws_read, api.ws_set_clock, api.ws_set_schedule, api.ws_change, api.ws_choose, api.ws_read_texts, api.ws_set_texts]
     assert all(function.admin for function in api.stub.registered)
 
 

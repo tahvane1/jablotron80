@@ -51,7 +51,7 @@ const SNAPSHOT = {
 };
 const panels = [{entry_id: 'a', title: 'House'}, {entry_id: 'b', title: 'Garage'}];
 function hassWith(handlers, calls = []) {
-  return {calls, callWS: message => { calls.push(message); return handlers[message.type.split('/')[2]](message); }};
+  return {calls, handlers, callWS: message => { calls.push(message); return handlers[message.type.split('/')[2]](message); }};
 }
 async function open(hass) {
   const page = new (classes.get('jablotron-setup-panel'))();
@@ -183,7 +183,7 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   // the backup holds what the page shows, and loading it only fills the fields
   hass = hassWith({get: get({snapshot: {...SNAPSHOT, settings: [{...SNAPSHOT.settings[0], value: 4, text: '40 s'}, SNAPSHOT.settings[1]],
     schedule: [SNAPSHOT.schedule[0], {...SNAPSHOT.schedule[1], value: 0, action: 'Nothing', time: '00:00'}]}}),
-    read_texts: async () => ({texts: {texts: [{id: 5, text: '<b>HALL</b>'}, {id: 720, text: 'HOME'}], unrecognised: ['ec 78'], missing: [3]}})});
+    read_texts: async () => ({texts: {read_at: '2026-12-29T16:00:00+00:00', max_length: 16, texts: [{id: 5, text: '<b>HALL</b>'}, {id: 720, text: 'HOME'}], unrecognised: ['ec 78'], missing: [3]}})});
   page = await open(hass);
   const link = page.shadowRoot.all(item => item.tag === 'a')[0];
   assert.equal(link.download, 'alarm-panel-2026-12-29.json');
@@ -194,7 +194,7 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   await load(JSON.stringify({...saved, settings: [{record: '20', value: 3}, {record: '99', value: 1}, {record: '21', value: 3}],
     schedule: [{slot: 2, value: 1, time: '22:30'}, {slot: 1, value: 6, time: '01:00'}],
     devices: [{id: 5, serial: '04743821', reaction_value: 8, section_value: 1}, {id: 6, serial: null, reaction_value: 1, section_value: 1}], codes: []}));
-  assert.match(page.text(), /reactions to change: 2, schedule slots to change: 1\./); assert.match(page.text(), /do not fit this panel: 2\./);
+  assert.match(page.text(), /reactions to change: 2, schedule slots to change: 1, keypad texts to change: 0\./); assert.match(page.text(), /do not fit this panel: 2\./);
   assert.equal(at('Exit delay').value, '3'); assert.equal(hass.calls.length, 1, 'nothing was sent');
   // another device at the address does not get the old reaction
   page._changes.clear(); await load(JSON.stringify({...saved, settings: [], schedule: [], devices: [{id: 5, serial: '11111111', reaction_value: 8, section_value: 1}], codes: []}));
@@ -202,8 +202,26 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   // keypad texts
   page.button('Keypad texts').click(); page.button('Read keypad texts').click(); await pause();
   assert.match(page.text(), /Not received completely: Users/);
-  assert.match(page.text(), /5 <b>HALL<\/b>/); assert.match(page.text(), /720 HOME/); assert.match(page.text(), /ec 78/);
+  assert.match(page.text(), /Display Number Text +720/); assert.equal(at('Text 5').value, '<b>HALL</b>'); assert.equal(at('Text 720').value, 'HOME'); assert.match(page.text(), /ec 78/);
   assert.equal(page.shadowRoot.all(item => item.tag === 'b').length, 0);
+
+  // changing keypad texts
+  const writeTexts = () => page.shadowRoot.all(item => item.tag === 'button' && /^Write .*texts to panel$/.test(item.textContent))[0];
+  assert.equal(writeTexts().disabled, true);
+  await load(JSON.stringify({...saved, settings: [], schedule: [], devices: [], codes: [], texts: [{id: 5, text: 'OLD HALL'}, {id: 777, text: 'NO'}]}));
+  assert.match(page.text(), /keypad texts to change: 1/); assert.match(page.text(), /do not fit this panel: 1/);
+  assert.equal(at('Text 5').value, 'OLD HALL'); page._textEdits.clear(); page._render();
+  page._snapshot = {...page._snapshot, devices: [{...page._snapshot.devices[0], id: 5, in_ha: true, name: 'Söögituba – väga pikk'}]};
+  page._render(); page.button('Use the names of Home Assistant').click(); assert.equal(at('Text 5').value, 'SOOGITUBA VAGA P');
+  const type = (label, value) => at(label).listeners.input({target: {value}});
+  type('Text 720', 'ŽLUTÝ'); writeTexts().click(); assert.match(page.text(), /only letters without accents.*: 720/);
+  type('Text 720', 'HOME'); type('Text 5', 'STAIRS'); assert.equal(page._textEdits.size, 1);
+  hass.handlers.set_texts = async () => ({results: {5: 'saved'}, problem: null, snapshot: page._snapshot,
+    texts: {read_at: 'later', max_length: 16, texts: [{id: 5, text: 'STAIRS'}, {id: 720, text: 'HOME'}], unrecognised: [], missing: []}});
+  writeTexts().click(); await pause();
+  assert.match(questions.at(-1), /5: <b>HALL<\/b> → STAIRS/); assert.match(questions.at(-1), /service mode/);
+  assert.deepEqual(JSON.parse(JSON.stringify(hass.calls.at(-1))), {type: 'jablotron80/setup/set_texts', entry_id: 'a', read_at: '2026-12-29T16:00:00+00:00', texts: [{id: 5, text: 'STAIRS'}]});
+  assert.match(page.text(), /Text 5: saved/); assert.equal(page._textEdits.size, 0); assert.equal(at('Text 5').value, 'STAIRS');
 
   // changing the schedule
   const answers = [];

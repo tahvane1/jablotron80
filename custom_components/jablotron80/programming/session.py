@@ -9,12 +9,12 @@ from enum import Enum
 from datetime import datetime, timedelta, timezone
 import logging
 import re
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Tuple
 
 from ..jablotron import JA80CentralUnit, JablotronCommand, JablotronConnectionSerial, JablotronState
 from .changes import Change, changed_by_accident, slot_change
 from .snapshot import MAX_POSITION, CodeSetup, PanelSnapshot, ScheduleSlot
-from .texts import GROUPS, KeypadTexts, request
+from .texts import GROUPS, KeypadTexts, TextNotPossible, encode, request, write_frame
 
 LOGGER = logging.getLogger(__package__)
 
@@ -27,6 +27,7 @@ SEQUENCE_TIMEOUT = 30.0
 # The settings have all arrived when none came for this long; a repeated request can cause a second dump.
 QUIET_TIME = 1.0
 TEXT_TIMEOUT = 30.0  # for one of the 8 groups
+TEXT_ANSWER_TIMEOUT = 10.0  # after writing one text
 # Home Assistant gives its stop listeners 100 s.
 CLOSE_TIMEOUT = 60.0
 POLL_INTERVAL = 0.1
@@ -59,7 +60,11 @@ SETUP_ERROR_MESSAGES = {
     "not_possible": "This value cannot be set. Read from the panel, then try again.",
     "invalid_code": "A code has 4 digits, and must not be 0000.",
     "code_in_use": "This code is already used by somebody else, or it is the master or the service code.",
-    "texts_need_serial": "Keypad texts can only be read with a serial cable (JA-80T).",
+    "texts_need_serial": "Keypad texts can only be used with a serial cable (JA-80T).",
+    "text_not_possible": "These texts cannot be written. A text has up to 16 letters without accents, digits and "
+    "common signs, and must not be empty: ",
+    "text_refused": "The panel refused a text.",
+    "no_text_answer": "The panel did not confirm a text.",
     "no_texts": "The panel did not send its keypad texts.",
     "other_values_changed": "These values changed too, although nobody asked for it. Check them: ",
     "not_offered": "This action does not exist with the panel's system split.",
@@ -191,42 +196,149 @@ class PanelSetup:
             raise SetupError("code_in_use")
 
     async def read_texts(self) -> KeypadTexts:
+        self._check_texts_possible()
+
+        async def read() -> KeypadTexts:
+            self.texts = await self._read_texts(GROUPS)
+            return self.texts
+
+        self._start(self._session(read), applying=True)
+        return await asyncio.shield(self._task)
+
+    async def write_texts(self, new: Dict[int, str], read_at: str) -> ApplyResult:
+        """Change texts of the keypads. ``read_at`` tells on which reading of the texts this is based."""
+        base = self.texts
+        if base is None or base.read_at.isoformat() != read_at:
+            raise SetupError("outdated")
+        encoded, impossible = {}, []
+        for number, text in new.items():
+            try:
+                if number not in base.texts:
+                    raise TextNotPossible
+                encoded[number] = encode(text, base.texts[number])
+            except TextNotPossible:
+                impossible.append(str(number))
+        if impossible:
+            raise SetupError("text_not_possible", ", ".join(impossible))
+        self._check_texts_possible()
+        self._start(self._write_texts(encoded, base), applying=True)
+        return await asyncio.shield(self._task)
+
+    def _check_texts_possible(self) -> None:
         if self.busy:
             raise SetupError("busy")
         if not isinstance(self._cu._connection, JablotronConnectionSerial):
             raise SetupError("texts_need_serial")
-        self._start(self._session(self._read_texts), applying=True)
-        return await asyncio.shield(self._task)
 
-    async def _read_texts(self) -> KeypadTexts:
+    async def _read_texts(self, groups: Iterable[int]) -> KeypadTexts:
         texts = KeypadTexts()
+        for group in groups:
+            before = texts.received
+            await self._exchange("Read keypad texts", request(group), texts, TEXT_TIMEOUT)
+            LOGGER.info(f"Keypad texts, group {group}: {texts.received - before} records, end: {texts.ended}")
+            if not texts.ended:
+                texts.missing.append(group)
+            if self._closing.is_set() or not texts.received:
+                raise SetupError("no_texts")
+        texts.read_at = datetime.now(timezone.utc)
+        return texts
+
+    async def _exchange(
+        self,
+        name: str,
+        frame: bytes,
+        texts: KeypadTexts,
+        timeout: float,
+        abort: Optional[Callable[[], bool]] = None,
+    ) -> None:
+        """Send one frame, and collect in ``texts`` what the panel sends until the end or the timeout."""
+        texts.ended = False
+        if not await self._wait(lambda: self._in_mode() or self._closing.is_set(), LEAVE_TIMEOUT):
+            return
+        command = JablotronCommand(
+            name=name, code=frame, accepted_prefix=b"\xec", max_retries=0, frame=True, abort=abort
+        )
         self._cu._connection.record_listener = texts.feed
         try:
-            for group in GROUPS:
-                texts.ended, before = False, texts.received
-                command = JablotronCommand(
-                    name="Read keypad texts",
-                    code=request(group),
-                    accepted_prefix=b"\xec",
-                    max_retries=0,
-                    frame=True,
-                )
-                await self._cu._connection.add_command(command)
-                try:
-                    await self._wait(lambda: texts.ended or self._closing.is_set(), TEXT_TIMEOUT)
-                finally:
-                    command.cancelled = True
-                LOGGER.info(
-                    f"Keypad texts, group {group}: {texts.received - before} records, end: {texts.ended}"
-                )
-                if not texts.ended:
-                    texts.missing.append(group)
-                if self._closing.is_set() or not texts.received:
-                    raise SetupError("no_texts")
+            await self._cu._connection.add_command(command)
+            await self._wait(
+                lambda: texts.ended
+                or self._closing.is_set()
+                or command._event.is_set()
+                and not command.all_keys_sent,  # aborted
+                timeout,
+            )
         finally:
+            command.cancelled = True
             self._cu._connection.record_listener = None
-        self.texts = texts
-        return texts
+
+    async def _write_texts(self, new: Dict[int, bytes], base: KeypadTexts) -> ApplyResult:
+        started: List[int] = []
+        after: Optional[KeypadTexts] = None
+        problem: Optional[SetupError] = None
+        self._interrupted = False
+
+        async def write() -> None:
+            nonlocal after, problem
+            now = await self._read_texts(sorted({number // 100 for number in new}))
+            if now.missing:
+                raise SetupError("read_incomplete")
+            if any(now.texts.get(number) != base.texts[number] for number in new):
+                now.texts = {**base.texts, **now.texts}
+                now.missing = base.missing
+                self.texts = now
+                raise SetupError("changed_meanwhile")
+            abort = self._abort_check()
+            for number, text in new.items():
+                if self._closing.is_set() or abort():
+                    break
+                started.append(number)
+                answer = KeypadTexts()
+                await self._exchange(
+                    "Write keypad text", write_frame(number, text), answer, TEXT_ANSWER_TIMEOUT, abort
+                )
+                if not answer.ended or answer.answer:
+                    # The kinds of the answers tell what this panel does differently.
+                    kinds = ", ".join(record[:5] for record in answer.unrecognised) or "none"
+                    outcome = f"refused ({answer.answer:02x})" if answer.ended else "not confirmed"
+                    LOGGER.warning(f"Keypad text {number} was {outcome}; other answers: {kinds}")
+                    if not abort():  # somebody at a keypad explains it better
+                        problem = SetupError("text_refused" if answer.ended else "no_text_answer")
+                    break
+            # The keypads copy the texts while the panel sends them, so read all of them.
+            after = self.texts = await self._read_texts(GROUPS)
+
+        try:
+            await self._session(write, Mode.SERVICE)
+        except SetupError as err:
+            if not started:
+                raise
+            problem = err
+
+        def result(number: int) -> str:
+            if number not in started:
+                return "not_sent"
+            if after is None or number // 100 in after.missing:
+                return "unknown"
+            # compare the way it is shown
+            wanted = new[number].decode("ascii", "backslashreplace")
+            return "saved" if after.texts.get(number) == wanted else "not_saved"
+
+        results = {str(number): result(number) for number in new}
+        if problem is None and self._interrupted and set(results.values()) != {"saved"}:
+            problem = SetupError("keypad_in_use")
+        if problem is None and after is not None:
+            others = [
+                str(number)
+                for number, text in sorted(base.texts.items())
+                if number not in new
+                and number // 100 not in after.missing
+                and after.texts.get(number) != text
+            ]
+            if others:
+                LOGGER.warning(f"{len(others)} other keypad texts changed too")
+                problem = SetupError("other_values_changed", ", ".join(others))
+        return ApplyResult(results, problem)
 
     async def _start_applying(
         self, changes, expected=None, mode: Mode = Mode.MAINTENANCE, expected_code=None
@@ -349,18 +461,8 @@ class PanelSetup:
         # In another mode the digits would mean something else. Outside they would be taken for an access code.
         if self._closing.is_set() or not await self._wait(self._in_mode, LEAVE_TIMEOUT):
             return False
-        connection = self._cu._connection
-        last_activity = connection._last_keypad_activity
-
-        def abort() -> bool:
-            """Somebody pressed a key, or the mode ended: the rest of the keys would mean something else."""
-            if connection._last_keypad_activity != last_activity:
-                self._interrupted = True
-                return True
-            return connection._panel_state is not None and not self._in_mode()
-
         command = await self._cu.send_keypress_sequence(
-            keys, b"\xa1", max_retries=0, from_setup=True, abort=abort
+            keys, b"\xa1", max_retries=0, from_setup=True, abort=self._abort_check()
         )
         try:
             await self._wait(lambda: command._event.is_set() or self._closing.is_set(), SEQUENCE_TIMEOUT)
@@ -374,6 +476,19 @@ class PanelSetup:
             return confirmed
         finally:
             command.cancelled = True
+
+    def _abort_check(self) -> Callable[[], bool]:
+        connection = self._cu._connection
+        last_activity = connection._last_keypad_activity
+
+        def abort() -> bool:
+            """Somebody pressed a key, or the mode ended: the rest would mean something else."""
+            if connection._last_keypad_activity != last_activity:
+                self._interrupted = True
+                return True
+            return connection._panel_state is not None and not self._in_mode()
+
+        return abort
 
     async def _read_settings(self, expected_code: Optional[Tuple[int, str]] = None) -> PanelSnapshot:
         snapshot = PanelSnapshot(expected_code)
