@@ -137,6 +137,23 @@ _SECTION_NOTES = {
 _UNKNOWN_SPLIT = "The meaning depends on the system split, which was not received. Read again."
 
 
+_SECTION_LINES = {
+    ("device", 0): "no effect, because this system is not split. Everything is armed together.",
+    ("device", 1): "A: armed with the keys A, B and ABC. B: armed with B and ABC. C: armed only with ABC.",
+    ("device", 2): "A and B: armed separately. C: armed only while A and B are both armed.",
+    ("code", 0): "no effect, because this system is not split. Every code controls all of it.",
+    ("code", 1): "no effect with partial arming. Every code disarms everything.",
+    ("code", 2): "A: controls only section A. B: controls only section B. C: controls the whole building.",
+}
+
+
+def section_line(kind: str, split: Optional[int]) -> str:
+    """What the sections of a "device" or "code" mean in this system, in one line."""
+    return "Sections: " + _SECTION_LINES.get(
+        (kind, split), "their meaning depends on the system split, which was not received. Read again."
+    )
+
+
 def reaction_help(kind: str, split: Optional[int]) -> List[Dict[str, Any]]:
     """The lists for "device" or "code": what the reactions and the sections mean in this system."""
 

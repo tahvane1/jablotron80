@@ -432,6 +432,7 @@ class JablotronSetupPanel extends HTMLElement {
     return [
       el('p', {}, 'Number of wired inputs: ', orMissing(data.wired_inputs)),
       this._hint(data.devices, 'devices'),
+      el('p', {className: 'note', textContent: data.section_lines.device}),
       this._help('device', data),
       ...list(data.devices.map(row), data.missing.devices, 'No devices are enrolled.',
         ['In HA', 'Address', 'Name', 'Type', 'Model', 'Reaction', 'Section']),
@@ -591,6 +592,7 @@ class JablotronSetupPanel extends HTMLElement {
     };
     return [
       this._hint(data.codes, 'codes'),
+      el('p', {className: 'note', textContent: data.section_lines.code}),
       this._help('code', data),
       ...list(data.codes.map(row), data.missing.codes, 'No user codes are set.', ['In HA', 'Position', 'Name', 'Code', 'Card', 'Reaction', 'Section']),
       actions, ...this._codeForm(data),

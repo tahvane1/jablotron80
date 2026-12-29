@@ -2,7 +2,7 @@
 
 import pytest
 
-from custom_components.jablotron80.programming.explain import reaction_help, value_explanation
+from custom_components.jablotron80.programming.explain import reaction_help, section_line, value_explanation
 from custom_components.jablotron80.programming.registry import REACTIONS, SETTINGS, setting_choices, value_text
 
 
@@ -47,6 +47,9 @@ def test_all_reactions_are_explained(kind):
     ],
 )
 def test_sections_are_explained_for_the_split_of_this_system(kind, split, count, text):
+    line = section_line(kind, split)
+    assert line.startswith("Sections: ") and ("no effect" in line) == ("no effect" in text)
+    assert ("C: " in line) == (count == 3)
     sections = reaction_help(kind, split)[1]
     assert len(sections["items"]) == count
     assert text in sections["note"] + " ".join(item["about"] for item in sections["items"])

@@ -42,7 +42,7 @@ const SNAPSHOT = {
   clock: '2026-01-02T18:44', clock_minutes_off: -519618,
   schedule_choices: [{value: 0, text: 'Nothing'}, {value: 1, text: 'Arm all'}, {value: 2, text: 'Disarm all'}],
   schedule: [{slot: 1, value: 0, action: 'Nothing', time: '00:00'}, {slot: 2, value: 1, action: 'Arm all', time: '22:30'}],
-  reactions: [{value: 1, text: 'Natural'}, {value: 8, text: 'PG control'}], pg_control: 8,
+  reactions: [{value: 1, text: 'Natural'}, {value: 8, text: 'PG control'}], pg_control: 8, section_lines: {device: 'Sections: for devices.', code: 'Sections: for codes.'},
   help: {device: [{title: 'Reaction', note: null, items: [{text: 'Natural', about: 'Made for it.'}]}, {title: 'Section', note: 'Not split.', items: []}], code: [{title: 'Reaction', note: 'For codes.', items: []}]},
   sections: [{value: 1, text: 'A'}, {value: 3, text: 'C'}], outputs: [{value: 1, text: 'PGX'}, {value: 3, text: 'PGX and PGY'}],
   device_types: [{value: 'keypad', text: 'Keypad'}, {value: 'other', text: 'Other'}],
@@ -186,10 +186,10 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   assert.doesNotMatch(page.text(), /Careful/);
   page.shadowRoot.all(item => item.attributes?.['aria-label'] === 'Exit delay')[0].listeners.change({target: {value: '4'}});
   assert.match(page.text(), /Longer\. Careful\./); assert.doesNotMatch(page.text(), /As usual/);
-  page.button('Devices').click(); assert.match(page.text(), /What do the reactions and sections mean\?.*Natural Made for it\. +Section Not split\./);
+  page.button('Devices').click(); assert.match(page.text(), /Sections: for devices\. +What do the reactions and sections mean\?.*Natural Made for it\. +Section Not split\./);
   const help = () => page.shadowRoot.all(item => item.tag === 'details')[0];
   assert.equal(help().open, false); help().listeners.toggle({target: {open: true}});
-  page.button('Codes').click(); assert.equal(help().open, true); assert.match(page.text(), /For codes\./);
+  page.button('Codes').click(); assert.equal(help().open, true); assert.match(page.text(), /Sections: for codes\. .*For codes\./);
 
   // the backup holds what the page shows, and loading it only fills the fields
   hass = hassWith({get: get({snapshot: {...SNAPSHOT, settings: [{...SNAPSHOT.settings[0], value: 4, text: '40 s'}, SNAPSHOT.settings[1]],

@@ -12,7 +12,7 @@ from .devices import (
     default_type,
     panel_devices,
 )
-from .explain import reaction_help, value_explanation
+from .explain import reaction_help, section_line, value_explanation
 from .registry import (
     PG_CONTROL,
     REACTIONS,
@@ -175,6 +175,7 @@ def describe(cu: JA80CentralUnit, snapshot: PanelSnapshot) -> Dict[str, Any]:
         "sections": [{"value": value, "text": text} for value, text in section_choices(1).items()],
         "outputs": [{"value": value, "text": text} for value, text in section_choices(PG_CONTROL).items()],
         "pg_control": PG_CONTROL,
+        "section_lines": {kind: section_line(kind, split) for kind in ("device", "code")},
         "help": {kind: reaction_help(kind, split) for kind in ("device", "code")},
         "device_types": [{"value": value, "text": text} for value, text in DEVICE_TYPES.items()],
         "codes": codes,
