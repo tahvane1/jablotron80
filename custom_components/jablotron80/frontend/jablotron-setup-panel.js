@@ -62,7 +62,7 @@ const TABS = {
     ? [table(['Slot', 'Action', 'Every day at'], data.schedule.map(item => [String(item.slot), orMissing(item.action), item.time]))]
     : [el('p', {textContent: 'No schedule is set.'})],
   Devices: data => [
-    el('p', {}, el('span', {textContent: 'Number of wired inputs:'}), orMissing(data.wired_inputs)),
+    el('p', {}, 'Number of wired inputs: ', orMissing(data.wired_inputs)),
     data.devices.length
       ? table(['Address', 'Name', 'Model', 'Serial number', 'Reaction', 'Section'], data.devices.map(item =>
         [String(item.id), item.name, item.model, item.serial || '–', orMissing(item.reaction), orMissing(item.section)]))

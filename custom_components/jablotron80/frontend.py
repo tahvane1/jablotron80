@@ -53,7 +53,7 @@ async def async_setup_panel(hass):
             frontend_url_path=SETUP_PANEL_PATH,
             webcomponent_name="jablotron-setup-panel",
             sidebar_title="Alarm panel setup",
-            sidebar_icon="mdi:shield-cog",
+            sidebar_icon="mdi:shield-edit",
             # The version makes browsers load the new file after an update.
             module_url=f"{SETUP_PANEL_URL}?v={integration.version}",
             embed_iframe=False,

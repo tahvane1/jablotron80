@@ -1,0 +1,45 @@
+# Alarm panel setup page
+
+Administrators find **Alarm panel setup** in the Home Assistant sidebar. It shows what is stored in the control panel:
+settings, the automatic arming schedule, devices and user codes. **It only reads. Nothing can be changed yet.**
+
+The meaning of the values comes from the JA-80K installation manual and has not been compared with a real panel yet.
+Compare important values with your keypad.
+
+## Reading
+
+1. Disarm the whole system.
+2. Open the page and press **Read from panel**.
+3. Do not use the keypads until it is finished. It can take a minute or two.
+
+Home Assistant puts the panel into maintenance mode with the master code from the integration's settings, asks for the
+settings, and leaves the mode again. **The alarm does not protect the house during that time**, and arming or disarming from
+Home Assistant is refused. The values are kept until the integration is reloaded or Home Assistant restarts.
+
+- **Not received**: the panel did not send this value, or it got lost. Read again. Some panels do not send everything.
+- **Unknown (7)**: the panel sent a value that the manual does not describe.
+- **Unrecognised records**: data whose meaning is not known.
+
+The page shows only whether a user has a code or a card. PINs and card numbers never reach the browser.
+
+## Messages
+
+| Message | What to do |
+|---|---|
+| The alarm panel is not connected. | Check the cable and the serial port. |
+| Disarm the whole system first, and leave service or maintenance mode. | Disarm all sections. If somebody works in service mode, wait until they are done. |
+| Somebody is using a keypad. | Wait 10 seconds after the last key press, then try again. |
+| The panel is busy with another command. | Try again. If it stays, reload the integration. |
+| The panel did not enter maintenance mode. | Usually the master code was changed on the keypad. Correct it in the integration. |
+| The panel refused the master code 3 times. | Correct the code first, then reload the integration. After 10 wrong codes in a row the panel raises a tamper alarm, so Home Assistant stops at 3. |
+| The panel did not send all of its settings. | Try again. The previous values stay on the page. |
+| The panel may still be in maintenance mode. | Look at the keypad and press `#` until the normal display returns. A notification and a repair issue remind you, and disappear by themselves when the mode ends. |
+
+## Helping to confirm the values
+
+1. Read the settings on the page.
+2. Compare each value with the keypad, OLink or your installation notes. On the **Devices** tab, compare the number of
+   wired inputs too.
+3. Report differences with the panel type, the name of the setting, and both values. Add the *Unrecognised records*.
+
+Do not post recordings of the panel's bus or raw debug logs. They contain PINs in readable form.

@@ -89,7 +89,7 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   assert.match(page.text(), /have not been checked against a real panel/);
   page.button('Schedule').click(); assert.match(page.text(), /Arm all 22:30/); assert.equal(page.button('Schedule').focused, true);
   page.button('Devices').click();
-  assert.match(page.text(), /Number of wired inputs: 14/);
+  assert.match(page.text(), /Number of wired inputs: +14/);
   assert.match(page.text(), /<img src=x>/); assert.equal(page.shadowRoot.all(node => node.tag === 'img').length, 0);
   page.button('Codes').click(); assert.match(page.text(), /7 Anna Yes – Not received A/);
   assert.equal(page.button('Codes').attributes['aria-selected'], 'true');
@@ -109,7 +109,7 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   page = await open(hassWith({get: get({snapshot: {...SNAPSHOT, wired_inputs: null, schedule: [], devices: [], codes: [], unrecognised: []}})}));
   assert.equal(page.button('Unrecognised records'), undefined);
   page.button('Schedule').click(); assert.match(page.text(), /No schedule is set/);
-  page.button('Devices').click(); assert.match(page.text(), /Number of wired inputs: Not received/); assert.match(page.text(), /No devices/);
+  page.button('Devices').click(); assert.match(page.text(), /Number of wired inputs: +Not received/); assert.match(page.text(), /No devices/);
   page.button('Codes').click(); assert.match(page.text(), /No user codes/);
 
   // two panels: a late answer for the other one is ignored

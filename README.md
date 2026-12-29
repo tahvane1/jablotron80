@@ -460,6 +460,11 @@ With automatic queries disabled:
 Use this setting for alarm status and control when continuous detector monitoring
 is not needed. This change does not alter the panel's own detector or alarm operation.
 
+### Alarm panel setup page
+
+Administrators can read the settings, schedule, devices and user codes stored in the control panel on the page
+**Alarm panel setup**. See [PANEL-SETUP.md](PANEL-SETUP.md).
+
 ### Account-scoped disarm codes
 
 See [USER-CODES.md](USER-CODES.md) for the common/personal mode option,
