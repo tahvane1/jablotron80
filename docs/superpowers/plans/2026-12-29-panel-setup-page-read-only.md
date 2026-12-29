@@ -115,7 +115,7 @@ def test_section_means_output_for_pg_control():
 
 **Interfaces — Produces:**
 - `ScheduleSlot(action: int, hour: int, minute: int)`, `DeviceSetup(serial: str | None = None, reaction: int | None = None, section: int | None = None)`, `CodeSetup(has_code: bool | None = None, has_card: bool | None = None, reaction: int | None = None, section: int | None = None)` — dataclasses
-- `class PanelSnapshot`: attributes `settings: dict[str, int]`, `schedule: dict[int, ScheduleSlot]`, `devices: dict[int, DeviceSetup]`, `codes: dict[int, CodeSetup]`, `unrecognised: list[str]`, `complete: asyncio.Event`, `read_at: datetime | None`; method `feed(record: bytes) -> None`, which never raises
+- `class PanelSnapshot`: attributes `settings: dict[str, int]`, `schedule: dict[int, ScheduleSlot]`, `devices: dict[int, DeviceSetup]`, `codes: dict[int, CodeSetup]`, `wired_inputs: int | None`, `unrecognised: list[str]`, `complete: asyncio.Event`, `read_at: datetime | None`; method `feed(record: bytes) -> None`, which never raises
 
 Record layouts (`record[-2]` is the CRC, already checked by the caller; `record[-1]` is `FF`):
 
@@ -125,13 +125,14 @@ Record layouts (`record[-2]` is the CRC, already checked by the caller; `record[
 | `E6 03 i v` | settings `"3i"` |
 | `E6 06 05 v`, `E6 06 06 v` | settings `"65"`, `"66"` |
 | `E6 06 08 i v`, `E6 06 09 i v` | settings `"68i"`, `"69i"` |
+| `E6 02 09 t u` | `wired_inputs` = `t*10+u` (OLink: "Number of wired inputs"; not sent by every panel) |
 | `E6 06 00 t u n1..n6` | device `t*10+u`; six hex digits → `f"{int(hex, 16):08d}"`; all from `0F 0F …` → `None` |
 | `E6 06 01 t u r s`, `E6 06 02 t u r s` | device / code reaction and section |
 | `E6 06 03 t u a1..a4 b1..b4` | `has_code` / `has_card` = not all four digits are `0F`. Position 0 (master and service code) is skipped |
 | `E6 06 04 n a h1 h2 m1 m2` | schedule slot n: action, `h1*10+h2`, `m1*10+m2` |
 | `E6 04 …` | end of the dump: sets `complete`; also goes to `unrecognised` |
 
-Anything else starting with `E6` — `E6 02 09`, a setting index not in `SETTINGS`, positions outside 1–50, slots outside 0–9, digits over 9 or serial digits over 15 — goes to `unrecognised` as lower-case hex with spaces, without CRC and `FF`. Exception: `E6 06 03` records are dropped silently. Other headers are ignored.
+Anything else starting with `E6` — a setting index not in `SETTINGS`, positions outside 1–50, slots outside 0–9, digits over 9 or serial digits over 15 — goes to `unrecognised` as lower-case hex with spaces, without CRC and `FF`. Exception: `E6 06 03` records are dropped silently. Other headers are ignored.
 
 - [ ] **Step 1: Write the failing tests.** Helper: `rec(*b)` appends a valid CRC and `FF` with `JablotronMessage.crc7(bytes(b) + b"\x00")`.
 
@@ -158,8 +159,11 @@ def test_pins_are_reduced_to_yes_or_no():
 def test_odd_records_do_not_raise_and_never_reveal_a_code(record):
     assert fed(record).unrecognised == []
 
+def test_number_of_wired_inputs():
+    assert fed(rec(0xE6,2,9,1,4)).wired_inputs == 14 and fed().wired_inputs is None
+
 def test_unknown_record_is_kept_for_the_trial_and_e604_ends_the_dump():
-    s = fed(rec(0xE6,2,9,1,4)); assert s.unrecognised == ["e6 02 09 01 04"] and not s.complete.is_set()
+    s = fed(rec(0xE6,6,7,1,4)); assert s.unrecognised == ["e6 06 07 01 04"] and not s.complete.is_set()
     s.feed(rec(0xE6,4,2,0,1,0,1,4,1,1,2,0)); assert s.complete.is_set()
 ```
 
@@ -285,7 +289,7 @@ def test_no_pin_in_logs_or_errors(caplog):      # DEBUG level; neither "1234" no
 - `view.describe(cu, snapshot: PanelSnapshot) -> dict` with JSON-safe values only:
 
 ```json
-{"read_at": "2026-12-29T10:00:00+00:00",
+{"read_at": "2026-12-29T10:00:00+00:00", "wired_inputs": 14,
  "settings": [{"record": "20", "group": "Delays and alarm", "name": "Exit delay", "value": 3, "text": "30 s"}],
  "schedule": [{"slot": 2, "action": "Arm all", "time": "22:30"}],
  "devices": [{"id": 5, "name": "Hall", "model": "JA-81F", "serial": "04743821", "reaction": "Natural", "section": "C"}],
@@ -323,6 +327,7 @@ Wiring in `async_setup_entry`: create `ModeWarning` and set `cu.panel_state_list
 - While reading: button disabled, "Reading… Do not use the keypads." Errors show the server's message and keep the old values.
 - Permanent note: "These values have not been checked against a real panel yet. Compare important ones with your keypad."
 - Tabs: Settings (tables by group), Schedule, Devices, Codes, and Unrecognised records (only when there are any). No tabs for later phases.
+- The Devices tab starts with "Number of wired inputs: 14", or "Number of wired inputs: Not received".
 - Not received: "Not received". Unknown value: "Unknown (7)". No code or card: "–". Empty table: one sentence, such as "No schedule is set."
 - Before the first read: only "Nothing has been read yet."
 - All values are inserted with `textContent`; device and code names are user input. Use HA's CSS variables, real `<button>`/`<table>` elements, and one column on narrow screens. Follow the element structure of `jablotron-user-code-card.js`.

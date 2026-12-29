@@ -275,6 +275,14 @@ OLink seems to write codes in service mode as `63 nn <code>` (O ?). The manual d
 | Restore from a backup | Loads the file as edits; the user still reviews and applies them | S | – | 6 |
 | Print or share a report | Page view of the backup | – | – | 6 |
 
+### 6.6 Door chime
+
+The JA-80E can sound a chime when the contact on its `IN` input opens. The chime is switched on in the keypad's own
+menu, and the panel is not involved. The contact itself is reported to the panel (M). HA should already show it as a
+triggered detector, so a chime on a speaker, or a notification, is an ordinary HA automation. Trial T1 checks which
+address and which kind of report the contact produces while the system is disarmed. If HA does not show it clearly,
+adding a door entity for it becomes a small separate change.
+
 ## 7. Functions we will not support
 
 "Never" means the reason will not change. "Not now" can be reconsidered.
@@ -303,7 +311,7 @@ OLink seems to write codes in service mode as `63 nn <code>` (O ?). The manual d
 | Remote access by SMS or OLink's internet service | Never | HA has its own remote access and notifications |
 | JA-82Y firmware upgrade | Never | An interrupted upgrade can destroy the module, and we have no way to test it |
 | Upload a picture to the keypad | Not now | Cosmetic, limited to certain keypads, format not decoded |
-| Keypad's own menu: language, doorbell, brightness | Never | Stored in the keypad and not reachable over the bus. Use the keypad |
+| Keypad's own menu: language, door chime on or off | Never | Stored in the keypad and not reachable over the bus. Hold `*` while the keypad is powered up. What HA can do is react to the door contact on the keypad's `IN` input, see 6.6 |
 | Building map | Never | HA dashboards do this better |
 | OLink database import | Not now | Everything can be read from the panel itself |
 | Other panels: JA-82K, JA-80 variants with other limits | Read-only at first | Only the JA-80K manual was used. Writing is enabled per panel model after a trial |
