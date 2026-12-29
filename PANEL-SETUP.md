@@ -9,6 +9,12 @@ Compare important values with your keypad.
 With several installations there is still one page, with a list to choose from. Installations with the same name show their
 serial port too. To give them better names, rename them under **Settings > Devices & services > Jablotron 80**.
 
+<img src="examples/setup_page_settings.png" alt="Settings on the Jablotron 80 setup page" width="700"/>
+
+<img src="examples/setup_page_devices.png" alt="Devices on the Jablotron 80 setup page" width="700"/>
+
+The names and values in the pictures are made up.
+
 ## Reading
 
 1. Disarm the whole system.
