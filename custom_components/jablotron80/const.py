@@ -19,6 +19,7 @@ CABLE_MODELS = {CABLE_MODEL_JA82T: "JA-82T", CABLE_MODEL_JA80T: "JA-80T"}
 DATA_JABLOTRON = "jablotron"
 DATA_OPTIONS_UPDATE_UNSUBSCRIBER = "options_update_unsubscriber"
 DATA_PANEL_SETUP = "panel_setup"
+DATA_KEEP_PANEL = "setup_panel_keep"
 SETUP_PANEL_PATH = "jablotron80-setup"
 CONFIGURATION_CENTRAL_SETTINGS = "settings"
 CONFIGURATION_DEVICES = "devices"

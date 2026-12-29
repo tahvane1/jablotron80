@@ -99,7 +99,7 @@ def test_both_commands_require_admin_and_are_registered_once(api):
     hass = _hass()
     api.async_setup_api(hass)
     api.async_setup_api(hass)
-    assert api.stub.registered == [api.ws_get, api.ws_read, api.ws_set_clock, api.ws_set_schedule]
+    assert api.stub.registered == [api.ws_get, api.ws_read, api.ws_set_clock, api.ws_set_schedule, api.ws_set_devices]
     assert all(function.admin for function in api.stub.registered)
 
 
@@ -219,7 +219,7 @@ def test_wireless_device_at_a_wired_address_is_not_called_wired():
     unit = build_unit()
     unit.get_device(2).model = "wired"
     described = describe(unit, fed(rec(0xE6, 6, 0, 0, 2, 4, 8, 6, 2, 8, 0xD), rec(0xE6, 6, 0, 0, 1, 15, 15, 0, 0, 0, 0)))
-    assert [(item["id"], item["model"]) for item in described["devices"]] == [(1, "wired"), (2, "")]
+    assert [(item["id"], item["model"]) for item in described["devices"]] == [(1, "wired"), (2, "JA-81F")]
 
 
 def test_describe_creates_no_devices_or_codes():

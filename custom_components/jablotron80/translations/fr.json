@@ -3,17 +3,16 @@
 		"step": {
 			"user": {
 				"title": "Jablotron 80",
-				"description": "Insérez le code administrateur. Pour configurer les appareils, cochez la case et sélectionnez le nombre d'appareils filaires, les appareils sans fil seront trouvés automatiquement",
+				"description": "Saisissez le code maître. La centrale doit être désarmée. Ses appareils sont détectés automatiquement et peuvent être modifiés plus tard sur la page Configuration de la centrale.",
 				"data": {
 					"serial_port": "Port série",
 					"password": "Code administareur",
-					"cable_model": "Modele de cables",
-					"number_of_wired_devices": "Nobres d'appareils filaires"
+					"cable_model": "Modele de cables"
 				}
 			},
 			"devices": {
 				"title": "Jablotron 80 / Devices",
-				"description": "Veuillez confirmer le type et éventuellement remplacer le nom par défaut de chaque appareil",
+				"description": "Vérifiez le type de chaque appareil et modifiez son nom si besoin. Choisissez « Empty » pour les entrées filaires inutilisées ; elles ne seront pas ajoutées.",
 				"data": {
 					"device_001_name":"Device 1",
 					"device_002_name":"Device 2",

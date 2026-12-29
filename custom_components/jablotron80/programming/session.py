@@ -42,6 +42,9 @@ SETUP_ERROR_MESSAGES = {
     "too_many_refusals": "The panel refused the master code 3 times. More tries could cause a tamper alarm. "
     "Check the code, then reload the integration.",
     "read_incomplete": "The panel did not send all of its settings. Try again.",
+    "no_such_device": "The panel does not have one of these devices. Read the panel and try again.",
+    "reload_failed": "Your choice was saved, but the integration did not start again. Look at its page under "
+    "Devices & services.",
     "not_offered": "This action does not exist with the panel's system split.",
     "outdated": "The values on this page are not the latest ones. Check them and try again.",
     "changed_meanwhile": "Somebody changed the schedule in the panel since it was read. Nothing was changed now. "

@@ -217,6 +217,29 @@ class JablotronConstants:
     }
 
 
+# first two of the six hexadecimal digits of the serial number
+_WIRELESS_MODELS = {
+    "48": "JA-81F",  # wireless keypad
+    "7e": "JA-80W",  # motion
+    "6e": "JA-86P",  # dual band motion
+    "50": "JA-80A",  # external siren
+    "81": "RC-86",  # fob
+    "83": "RC-86",
+    "91": "RC-86",
+    "93": "RC-86",
+    "54": "JA-84P",  # pir camera
+    "11": "JA-80S",  # smoke
+    "14": "JA-82M",  # magnetic contact
+    "58": "JA-80L",  # wireless internal siren
+    "59": "JA-80L",
+}
+
+
+def wireless_model(serial_number: str) -> Optional[str]:
+    """Model of a wireless device, or None if it is not known."""
+    return _WIRELESS_MODELS.get(f"{int(serial_number):06x}"[:2])
+
+
 @dataclass
 class JablotronCommon:
     _id: int = field(default=-1, init=True)
@@ -1789,6 +1812,8 @@ class JA80CentralUnit(object):
         except KeyError:
             self._max_number_of_wired_devices = MIN_NUMBER_OF_WIRED_DEVICES
 
+        self._addresses_without_wireless = set()  # as reported by the panel
+
         self._zones = {}
         self._zones[1] = JablotronZone(1)
         self._zones[2] = JablotronZone(2)
@@ -2043,6 +2068,12 @@ class JA80CentralUnit(object):
                 [self.get_device(i) for i in range(1, MAX_NUMBER_OF_DEVICES)],
             )
         )
+
+    def _mark_wired_devices(self) -> None:
+        """The number of wired inputs and the addresses may arrive in any order."""
+        for device_id in self._addresses_without_wireless:
+            wired = 1 <= device_id <= self._max_number_of_wired_devices
+            self.get_device(device_id).model = "wired" if wired else None
 
     @property
     def zones(self) -> List[JablotronZone]:
@@ -3116,7 +3147,10 @@ class JA80CentralUnit(object):
             # running list index value specific to selection
             setting_value = data[3]
             # crc = data[4]
-            pass
+            if index == 0x09 and data[3] <= 9 and data[4] <= 9:
+                # E6 02 09 00 04: number of wired inputs, two digits
+                self._max_number_of_wired_devices = data[3] * 10 + data[4]
+                self._mark_wired_devices()
         elif setting_type_1 == 0x03:
             # E6 03 00 00 21 FF
             # some general settings
@@ -3156,47 +3190,18 @@ class JA80CentralUnit(object):
                 # 04 08 06 02 08 0D = hex 48628D, serial 04743821 (of JA-81F)
                 # crc = data[11]
                 device = self.get_device(device_id)
-                if device_id >= 1 and device_id <= self._max_number_of_wired_devices:
-                    device.model = "wired"
-                elif not data[5:7] == b"\x0f\x0f":
-                    serial_hex_string = "".join(map(lambda x: hex(x)[2:], data[5:11]))
-                    serial_int_string = int(serial_hex_string, 16)
-                    device.serial_number = f"{serial_int_string:08d}"
-                    if data[5:7] == b"\x04\x08":
-                        device.model = "JA-81F"  # wireless keypad
-
-                    if data[5:7] == b"\x07\x0e":
-                        device.model = "JA-80W"  # motion
-
-                    if data[5:7] == b"\x06\x0e":
-                        device.model = "JA-86P"  # dual band motion
-
-                    if data[5:7] == b"\x05\x00":
-                        device.model = "JA-80A"  # external siren
-
-                    if (
-                        data[5:7] == b"\x08\x01"
-                        or data[5:7] == b"\x08\x03"
-                        or data[5:7] == b"\x09\x01"
-                        or data[5:7] == b"\x09\x03"
-                    ):
-                        device.model = "RC-86"  # fob
-
-                    if data[5:7] == b"\x05\x04":
-                        device.model = "JA-84P"  # pir camera
-
-                    if data[5:7] == b"\x01\x01":
-                        device.model = "JA-80S"  # smoke
-
-                    if data[5:7] == b"\x01\x04":
-                        device.model = "JA-82M"  # magnetic contact
-
-                    if data[5:7] == b"\x05\x08" or data[5:7] == b"\x05\x09":
-                        device.model = "JA-80L"  # wireless intenal siren
-
-                    device.manufacturer = MANUFACTURER
-                else:
+                if data[5:7] == b"\x0f\x0f":  # no wireless device at this address
+                    device.serial_number = None
+                    device.manufacturer = None
                     device.model = None
+                    self._addresses_without_wireless.add(device_id)
+                    self._mark_wired_devices()
+                else:
+                    self._addresses_without_wireless.discard(device_id)
+                    serial = "".join(f"{digit:x}" for digit in data[5:11])
+                    device.serial_number = f"{int(serial, 16):08d}"
+                    device.model = wireless_model(device.serial_number)
+                    device.manufacturer = MANUFACTURER
             elif setting_type_2 == 0x01:
                 # E6 06 01 00 01 01 01 2B FF
                 # device reactions and associated zones

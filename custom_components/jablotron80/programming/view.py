@@ -4,6 +4,7 @@ from typing import Any, Dict, Optional
 
 from ..const import CONFIGURATION_REQUIRE_CODE_TO_ARM
 from ..jablotron import JA80CentralUnit
+from .devices import DEVICE_TYPES, configured_devices, default_type, panel_devices
 from .registry import REACTIONS, SETTINGS, schedule_action_text, schedule_choices, section_text, value_text
 from .snapshot import MAX_POSITION, SCHEDULE_SLOTS, CodeSetup, DeviceSetup, PanelSnapshot
 
@@ -46,23 +47,38 @@ def describe(cu: JA80CentralUnit, snapshot: PanelSnapshot) -> Dict[str, Any]:
             }
         )
 
+    configured = configured_devices(cu._config)
     devices = []
-    for position, item in sorted(snapshot.devices.items()):
-        if item.serial is None or (not item.serial and position > cu._max_number_of_wired_devices):
-            continue
-        known = cu._devices.get(position)
-        model = "wired" if not item.serial else (known and known.model) or ""
-        if item.serial and model == "wired":
-            model = ""  # the integration assumes that every low address is wired
+    for device in panel_devices(cu, snapshot):
+        stored = configured.pop(device.id, None)
+        devices.append(
+            {
+                "id": device.id,
+                "name": device.name if stored is None else cu.get_device(device.id).name,
+                "type": default_type(device) if stored is None else stored["type"],
+                "in_ha": stored is not None,
+                "in_panel": True,
+                "model": device.model or "",
+                "serial": device.serial_number,
+                **_reaction_and_section(snapshot.devices[device.id]),
+            }
+        )
+    for position, stored in configured.items():
+        # Removed from the panel, or its address got lost on the way: "missing" tells which.
         devices.append(
             {
                 "id": position,
-                "name": (known and known.name) or "",
-                "model": model,
-                "serial": item.serial or None,
-                **_reaction_and_section(item),
+                "name": cu.get_device(position).name,
+                "type": stored["type"],
+                "in_ha": True,
+                "in_panel": False,
+                "model": stored["model"] or "",
+                "serial": stored["serial_number"],
+                "reaction": None,
+                "section": None,
             }
         )
+    devices.sort(key=lambda item: item["id"])
 
     codes = []
     for position, item in sorted(snapshot.codes.items()):
@@ -105,6 +121,7 @@ def describe(cu: JA80CentralUnit, snapshot: PanelSnapshot) -> Dict[str, Any]:
             for slot, item in sorted(snapshot.schedule.items())
         ],
         "devices": devices,
+        "device_types": [{"value": value, "text": text} for value, text in DEVICE_TYPES.items()],
         "codes": codes,
         "missing": missing,
         "unrecognised": list(snapshot.unrecognised),

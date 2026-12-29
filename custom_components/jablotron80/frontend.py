@@ -5,7 +5,7 @@ from pathlib import Path
 
 from homeassistant.components.http import StaticPathConfig
 
-from .const import DOMAIN, SETUP_PANEL_PATH
+from .const import DATA_KEEP_PANEL, DOMAIN, SETUP_PANEL_PATH
 
 BASE_URL = "/jablotron80/frontend"
 RESOURCE_URL = f"{BASE_URL}/jablotron-user-code-card.js"
@@ -66,5 +66,6 @@ async def async_setup_panel(hass):
 def async_remove_panel(hass):
     from homeassistant.components.frontend import async_remove_panel as remove
 
-    if hass.data.get(DOMAIN, {}).pop(_DATA_PANEL_READY, False):
+    data = hass.data.get(DOMAIN, {})
+    if not data.get(DATA_KEEP_PANEL) and data.pop(_DATA_PANEL_READY, False):
         remove(hass, SETUP_PANEL_PATH)

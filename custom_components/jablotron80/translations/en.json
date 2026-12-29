@@ -3,17 +3,16 @@
 		"step": {
 			"user": {
 				"title": "Jablotron 80",
-				"description": "Insert Master code. To setup devices, tick box and select number of wired devices, wireless devices will be found automatically",
+				"description": "Enter the master code. The panel must be disarmed. Its devices are found automatically and can be changed later on the page Alarm panel setup.",
 				"data": {
 					"serial_port": "Serial port",
 					"password": "Master code",
-					"cable_model": "Cable model",
-					"number_of_wired_devices": "Number of wired devices"
+					"cable_model": "Cable model"
 				}
 			},
 			"devices": {
 				"title": "Jablotron 80 / Devices",
-				"description": "Please confirm type and optionally override the default name for each device",
+				"description": "Check the type of each device, and change its name if you like. Choose \"Empty\" for wired inputs that are not used; they are not added.",
 				"data": {
 					"device_001_name":"Device 1",
 					"device_002_name":"Device 2",

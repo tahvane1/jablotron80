@@ -7,10 +7,11 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.util import dt as dt_util
 
-from ..const import CONFIGURATION_SERIAL_PORT, DATA_JABLOTRON, DATA_PANEL_SETUP, DOMAIN
+from ..const import CONFIGURATION_SERIAL_PORT, DATA_JABLOTRON, DATA_KEEP_PANEL, DATA_PANEL_SETUP, DOMAIN
+from .devices import DEVICE_TYPES, changed_config, configured_devices, forget_devices, panel_devices
 from .registry import schedule_choices
 from .session import ApplyResult, SetupError
-from .snapshot import SCHEDULE_SLOTS, ScheduleSlot
+from .snapshot import MAX_POSITION, SCHEDULE_SLOTS, ScheduleSlot
 from .view import describe
 
 LOGGER = logging.getLogger(__package__)
@@ -171,6 +172,57 @@ async def ws_set_schedule(hass, connection, msg):
     await _run(hass, connection, msg, set_schedule)
 
 
+_DEVICE = vol.Schema(
+    {
+        vol.Required("id"): vol.All(int, vol.Range(min=1, max=MAX_POSITION)),
+        vol.Required("name"): vol.All(str, vol.Strip, vol.Length(min=1, max=100)),
+        vol.Required("type"): vol.In(list(DEVICE_TYPES)),
+    }
+)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "jablotron80/setup/set_devices",
+        vol.Required("entry_id"): str,
+        vol.Required("read_at"): str,
+        vol.Required("devices"): vol.All([_DEVICE], vol.Length(max=MAX_POSITION)),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_set_devices(hass, connection, msg):
+    """Choose which devices exist in Home Assistant. Nothing is sent to the panel."""
+
+    async def set_devices(runtime):
+        setup, cu, entry_id = runtime[DATA_PANEL_SETUP], runtime[DATA_JABLOTRON], msg["entry_id"]
+        snapshot = setup.snapshot
+        if setup.busy:
+            raise SetupError("busy")
+        if snapshot is None or snapshot.read_at.isoformat() != msg["read_at"]:
+            raise SetupError("outdated")
+        chosen = {item["id"]: {"name": item["name"], "type": item["type"]} for item in msg["devices"]}
+        entry = hass.config_entries.async_get_entry(entry_id)
+        before = configured_devices(entry.data)
+        if set(chosen) - set(before) - {device.id for device in panel_devices(cu, snapshot)}:
+            raise SetupError("no_such_device")
+        hass.config_entries.async_update_entry(entry, data=changed_config(cu, snapshot, entry.data, chosen))
+        data = hass.data[DOMAIN]
+        data[DATA_KEEP_PANEL] = True  # or the page would close while somebody looks at it
+        try:
+            loaded = await hass.config_entries.async_reload(entry_id)
+        finally:
+            data.pop(DATA_KEEP_PANEL)
+        forget_devices(hass, entry_id, set(before) - set(chosen))
+        if not loaded or not isinstance(data.get(entry_id), dict):
+            raise SetupError("reload_failed")
+        # It is a new object since the reload, and the panel itself was not changed.
+        data[entry_id][DATA_PANEL_SETUP].snapshot = snapshot
+        return _applied(data[entry_id], ApplyResult({"devices": "saved"}))
+
+    await _run(hass, connection, msg, set_devices)
+
+
 def async_setup_api(hass) -> None:
     data = hass.data.setdefault(DOMAIN, {})
     if data.get(_DATA_READY):
@@ -180,3 +232,4 @@ def async_setup_api(hass) -> None:
     websocket_api.async_register_command(hass, ws_read)
     websocket_api.async_register_command(hass, ws_set_clock)
     websocket_api.async_register_command(hass, ws_set_schedule)
+    websocket_api.async_register_command(hass, ws_set_devices)

@@ -3,17 +3,16 @@
         "step": {
             "user": {
                 "title": "Jablotron 80",
-                "description": "Zadejte master kód ústředny. Pro nastavení zařízení zaškrtněte příslušné pole a vyberte počet drátových zařízení. Bezdrátová zařízení budou nalezena automaticky.",
+                "description": "Zadejte master kód ústředny. Ústředna musí být odjištěna. Zařízení budou nalezena automaticky a lze je později změnit na stránce Nastavení ústředny.",
                 "data": {
                     "serial_port": "Sériový port",
                     "password": "Master kód",
-                    "cable_model": "Model kabelu",
-                    "number_of_wired_devices": "Počet drátových zařízení"
+                    "cable_model": "Model kabelu"
                 }
             },
             "devices": {
                 "title": "Jablotron 80 / Zařízení",
-                "description": "Potvrďte typ každého zařízení. Případně upravte jeho výchozí název.",
+                "description": "Zkontrolujte typ každého zařízení, případně upravte jeho název. U nepoužitých drátových vstupů zvolte „Empty“; nebudou přidány.",
                 "data": {
                     "device_001_name": "Zařízení 1",
                     "device_002_name": "Zařízení 2",

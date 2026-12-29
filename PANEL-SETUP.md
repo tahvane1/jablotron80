@@ -1,7 +1,8 @@
 # Alarm panel setup
 
 The page **Alarm panel setup** is for administrators. It shows what is stored in the control panel:
-settings, the automatic arming schedule, devices and user codes. **The clock and the schedule can be changed too; everything else is read-only.**
+settings, the automatic arming schedule, devices and user codes. **The clock and the schedule can be changed too; everything else in the
+panel is read-only.** It also chooses which of the panel's devices Home Assistant has.
 
 The meaning of the values comes from the JA-80K installation manual and was compared with one real JA-80K.
 Other panels and firmware versions may differ, so compare important values with your keypad.
@@ -65,6 +66,22 @@ usually not the days of the official change. Set the clock again on the official
 For automations there is a button **Set panel clock** on the JA-80K device. It is disabled at first. Enable it only if you
 accept that every press takes the panel into maintenance mode for a moment. It fails if the panel is not disarmed.
 Nothing else of the setup is available to automations.
+
+## Choosing the devices in Home Assistant
+
+The panel reports how many wired inputs it has and which wireless devices are enrolled, so Home Assistant does not ask for
+a number when you add the integration. Set unused inputs to **Empty** there.
+
+Later on, for example after a detector was added, press **Read from panel** and open the **Devices** tab:
+
+- Tick a device to add it, and choose its name and type. Untick it to remove it with its entities.
+- To rename a device that Home Assistant already has, use the settings of the device in Home Assistant.
+- **Not in the panel any more** means that the device was removed from the panel. Untick it to remove it here too.
+
+**Save to Home Assistant** changes only Home Assistant. The integration starts again, so its entities are unavailable for
+some seconds. The devices you keep also get their current reaction, section and serial number from the panel.
+
+New user codes are not added this way yet.
 
 The page shows only whether a user has a code or a card. PINs and card numbers never reach the browser.
 

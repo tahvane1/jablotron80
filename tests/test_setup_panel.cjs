@@ -42,7 +42,8 @@ const SNAPSHOT = {
   clock: '2026-01-02T18:44', clock_minutes_off: -519618,
   schedule_choices: [{value: 0, text: 'Nothing'}, {value: 1, text: 'Arm all'}, {value: 2, text: 'Disarm all'}],
   schedule: [{slot: 1, value: 0, action: 'Nothing', time: '00:00'}, {slot: 2, value: 1, action: 'Arm all', time: '22:30'}],
-  devices: [{id: 5, name: '<img src=x>', model: 'JA-81F', serial: '04743821', reaction: 'Natural', section: 'C'}],
+  device_types: [{value: 'keypad', text: 'Keypad'}, {value: 'other', text: 'Other'}],
+  devices: [{id: 5, name: '<img src=x>', type: 'keypad', in_ha: true, in_panel: true, model: 'JA-81F', serial: '04743821', reaction: 'Natural', section: 'C'}],
   codes: [{id: 7, name: 'Anna', has_code: true, has_card: false, reaction: null, section: 'A'}],
   unrecognised: ['e6 04 02'], missing: {schedule: [], devices: [], codes: []},
 };
@@ -108,6 +109,32 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   page.hass = hassWith({get: get(), read: async () => { throw 3; }});
   page.button('Read from panel').click(); await pause();
   assert.match(page.text(), /Connection to Home Assistant was lost/); assert.doesNotMatch(page.text(), /Disarm the whole/);
+
+  // choosing the devices of Home Assistant
+  const known = SNAPSHOT.devices[0];
+  const found = {id: 6, name: 'wired device 6', type: 'other', in_ha: false, in_panel: true, model: 'wired', serial: null, reaction: 'Natural', section: 'A'};
+  const gone = {...known, id: 8, name: 'Old', in_panel: false, reaction: null, section: null};
+  const withDevices = devices => ({...SNAPSHOT, devices});
+  hass = hassWith({get: get({snapshot: withDevices([known, found, gone])}), set_devices: async () => ({results: {devices: 'saved'}, problem: null,
+    snapshot: withDevices([known, {...found, in_ha: true, name: 'Hall'}])})});
+  page = await open(hass); page.button('Devices').click();
+  const node = name => page.shadowRoot.all(item => item.attributes['aria-label'] === name)[0];
+  const save = () => page.button('Save to Home Assistant');
+  assert.match(page.text(), /1 of these devices is not in Home Assistant/); assert.match(page.text(), /Not in the panel any more/);
+  assert.equal(save().disabled, true); assert.equal(node('Name of address 5'), undefined, 'renamed in Home Assistant');
+  const tick = (id, checked) => node(`Address ${id} in Home Assistant`).listeners.change({target: {checked}});
+  tick(6, true); assert.equal(save().disabled, false); assert.equal(node('Name of address 6').disabled, false);
+  tick(6, false); assert.equal(save().disabled, true); assert.equal(node('Type of address 6').disabled, true);
+  tick(6, true); tick(8, false);
+  node('Name of address 6').listeners.input({target: {value: '  '}});
+  save().click(); await pause(); assert.match(page.text(), /Enter a name for address 6/);
+  node('Name of address 6').listeners.input({target: {value: ' Hall '}});
+  confirmed = false; save().click(); await pause(); assert.equal(hass.calls.length, 1); confirmed = true;
+  assert.match(questions.at(-1), /Add:  Hall  \(address 6\)\nRemove: Old \(address 8\)\n\nAutomations/); assert.match(questions.at(-1), /not the panel/);
+  save().click(); await pause();
+  assert.equal(JSON.stringify(hass.calls[1]), JSON.stringify({entry_id: 'a', type: 'jablotron80/setup/set_devices', read_at: SNAPSHOT.read_at,
+    devices: [{id: 5, name: '<img src=x>', type: 'keypad'}, {id: 6, name: 'Hall', type: 'other'}]}));
+  assert.match(page.text(), /Devices in Home Assistant: saved/); assert.equal(save().disabled, true); assert.equal(page._deviceEdits.size, 0);
 
   // changing the schedule
   const answers = [];
