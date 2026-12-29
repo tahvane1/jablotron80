@@ -208,5 +208,11 @@
         "error": {
             "credentials_unavailable": "Kódy se nepodařilo načíst, dešifrovat nebo převést. Zkontrolujte původní klíč, absolutní cestu k souboru, oprávnění pouze pro vlastníka a úložiště. Nastavení nebylo použito."
         }
+    },
+  "issues": {
+    "panel_in_mode": {
+      "title": "Ústředna je v servisním režimu nebo režimu údržby",
+      "description": "Alarm v tomto režimu nechrání dům. Tiskněte # na klávesnici, dokud se nevrátí běžné zobrazení."
     }
+  }
 }

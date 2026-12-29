@@ -205,5 +205,11 @@
 				}
 			}
 		}
+	},
+	"issues": {
+		"panel_in_mode": {
+			"title": "La centrale est en mode service ou maintenance",
+			"description": "L'alarme ne protège pas la maison dans ce mode. Appuyez sur # sur le clavier jusqu'au retour de l'affichage normal."
+		}
 	}
 }

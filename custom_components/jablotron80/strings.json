@@ -205,5 +205,11 @@
 				}
 			}
 		}
+	},
+	"issues": {
+		"panel_in_mode": {
+			"title": "Alarm panel is in service or maintenance mode",
+			"description": "The alarm does not protect the house in this mode. Press # on the keypad until the normal display returns."
+		}
 	}
 }
