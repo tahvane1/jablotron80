@@ -38,9 +38,8 @@ def test_state_listener_gets_every_status():
         async with running_unit(SimulatedPanel()) as unit:
             seen = []
             unit.panel_state_listener = seen.append
-            await unit._process_message(rec(0xED, 0x20, 0, 0, 1, 0, 0, 0))
-            await unit._process_message(rec(0xED, 0x40, 0, 0, 1, 0, 0, 0))
-            assert seen[:2] == [0x20, 0x40]
+            # Identical records too: the central unit skips those, but a warning has to notice them.
+            await _until(lambda: seen.count(DISARMED) >= 3)
 
     asyncio.run(scenario())
 

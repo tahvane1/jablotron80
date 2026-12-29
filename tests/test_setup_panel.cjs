@@ -41,7 +41,7 @@ const SNAPSHOT = {
   schedule: [{slot: 2, action: 'Arm all', time: '22:30'}],
   devices: [{id: 5, name: '<img src=x>', model: 'JA-81F', serial: '04743821', reaction: 'Natural', section: 'C'}],
   codes: [{id: 7, name: 'Anna', has_code: true, has_card: false, reaction: null, section: 'A'}],
-  unrecognised: ['e6 04 02'],
+  unrecognised: ['e6 04 02'], missing: {schedule: [], devices: [], codes: []},
 };
 const panels = [{entry_id: 'a', title: 'House'}, {entry_id: 'b', title: 'Garage'}];
 function hassWith(handlers, calls = []) {
@@ -111,6 +111,13 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   page.button('Schedule').click(); assert.match(page.text(), /No schedule is set/);
   page.button('Devices').click(); assert.match(page.text(), /Number of wired inputs: +Not received/); assert.match(page.text(), /No devices/);
   page.button('Codes').click(); assert.match(page.text(), /No user codes/);
+
+  // lost records never look like an empty panel
+  page = await open(hassWith({get: get({snapshot: {...SNAPSHOT, schedule: [], devices: [], codes: [],
+    missing: {schedule: [2], devices: [1, 2, 3, 7], codes: Array.from({length: 50}, (_, i) => i + 1)}}})}));
+  page.button('Schedule').click(); assert.match(page.text(), /Not received: 2\. Read again/); assert.doesNotMatch(page.text(), /No schedule is set/);
+  page.button('Devices').click(); assert.match(page.text(), /Not received: 1–3, 7\./); assert.doesNotMatch(page.text(), /No devices/);
+  page.button('Codes').click(); assert.match(page.text(), /Not received: 1–50\./); assert.doesNotMatch(page.text(), /No user codes/);
 
   // two panels: a late answer for the other one is ignored
   const late = [];

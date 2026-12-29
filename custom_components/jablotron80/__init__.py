@@ -13,7 +13,6 @@ from homeassistant.helpers import device_registry as dr, config_validation as cv
 from .const import (
     DOMAIN,
     DATA_JABLOTRON,
-    DATA_MODE_WARNING,
     DATA_OPTIONS_UPDATE_UNSUBSCRIBER,
     DATA_PANEL_SETUP,
     NAME,
@@ -80,9 +79,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     try:
         await cu.initialize()
     except asyncio.TimeoutError:
-        warning.close()
         # Home Assistant tries again later, e.g. once the cable or the remote serial port is back.
         raise ConfigEntryNotReady(f"No status received from the control panel at {cu.serial_port}") from None
+
+    setup = PanelSetup(cu, on_stuck=warning.show)
+    cu.before_stop = setup.close
 
     device_registry = dr.async_get(hass)
     device_registry.async_get_or_create(
@@ -95,8 +96,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data[DOMAIN][entry.entry_id] = {
         DATA_JABLOTRON: cu,
-        DATA_PANEL_SETUP: PanelSetup(cu, on_stuck=warning.show),
-        DATA_MODE_WARNING: warning,
+        DATA_PANEL_SETUP: setup,
         DATA_OPTIONS_UPDATE_UNSUBSCRIBER: entry.add_update_listener(options_update_listener),
     }
 
@@ -118,12 +118,17 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
     runtime[DATA_OPTIONS_UPDATE_UNSUBSCRIBER]()
     # The connection is still needed to take the panel out of maintenance mode.
     await runtime[DATA_PANEL_SETUP].close()
-    runtime[DATA_MODE_WARNING].close()
     await runtime[DATA_JABLOTRON].shutdown()
     hass.data[DOMAIN].pop(entry.entry_id)
     if not any(isinstance(item, dict) and DATA_JABLOTRON in item for item in hass.data[DOMAIN].values()):
         async_remove_panel(hass)
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    from .programming.warning import ModeWarning
+
+    ModeWarning(hass, entry.entry_id).clear()
 
 
 async def options_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:

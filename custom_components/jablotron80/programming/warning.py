@@ -41,18 +41,18 @@ class ModeWarning:
 
     def panel_state(self, state: int) -> None:
         """Called with every status of the panel."""
-        elevated = bool(JablotronState.is_elevated_state(state))
-        if not elevated:
-            self.close()
+        if not JablotronState.is_elevated_state(state):
+            # The first normal state also ends a warning that was given before a reload.
+            if self._shown or not self._started:
+                self.clear()
         elif not self._started:
             # Home Assistant may have stopped during a session. Later on, an installer may enter the mode at
             # the keypad, which needs no warning.
             self.show()
         self._started = True
 
-    def close(self) -> None:
-        if not self._shown:
-            return
+    def clear(self) -> None:
+        """Remove the warning. Not done on unloading: the panel may still be in the mode then."""
         self._shown = False
         persistent_notification.async_dismiss(self._hass, self._notification_id)
         ir.async_delete_issue(self._hass, DOMAIN, self._issue_id)

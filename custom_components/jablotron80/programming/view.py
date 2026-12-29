@@ -4,7 +4,7 @@ from typing import Any, Dict, Optional
 
 from ..jablotron import JA80CentralUnit
 from .registry import REACTIONS, SCHEDULE_ACTIONS, SETTINGS, section_text, value_text
-from .snapshot import PanelSnapshot
+from .snapshot import MAX_POSITION, SCHEDULE_SLOTS, CodeSetup, DeviceSetup, PanelSnapshot
 
 
 def _known(text: Optional[str], value: Optional[int]) -> Optional[str]:
@@ -36,18 +36,18 @@ def describe(cu: JA80CentralUnit, snapshot: PanelSnapshot) -> Dict[str, Any]:
 
     devices = []
     for position, item in sorted(snapshot.devices.items()):
-        if item.serial is None and position > cu._max_number_of_wired_devices:
+        if item.serial is None or (not item.serial and position > cu._max_number_of_wired_devices):
             continue
         known = cu._devices.get(position)
-        model = "wired" if item.serial is None else (known and known.model) or ""
-        if item.serial is not None and model == "wired":
+        model = "wired" if not item.serial else (known and known.model) or ""
+        if item.serial and model == "wired":
             model = ""  # the integration assumes that every low address is wired
         devices.append(
             {
                 "id": position,
                 "name": (known and known.name) or "",
                 "model": model,
-                "serial": item.serial,
+                "serial": item.serial or None,
                 **_reaction_and_section(item),
             }
         )
@@ -67,6 +67,13 @@ def describe(cu: JA80CentralUnit, snapshot: PanelSnapshot) -> Dict[str, Any]:
             }
         )
 
+    positions = range(1, MAX_POSITION + 1)
+    missing = {
+        "schedule": [slot for slot in range(SCHEDULE_SLOTS) if slot not in snapshot.schedule],
+        "devices": [n for n in positions if snapshot.devices.get(n, DeviceSetup()).serial is None],
+        "codes": [n for n in positions if snapshot.codes.get(n, CodeSetup()).has_code is None],
+    }
+
     return {
         "read_at": snapshot.read_at.isoformat() if snapshot.read_at else None,
         "wired_inputs": snapshot.wired_inputs,
@@ -82,5 +89,6 @@ def describe(cu: JA80CentralUnit, snapshot: PanelSnapshot) -> Dict[str, Any]:
         ],
         "devices": devices,
         "codes": codes,
+        "missing": missing,
         "unrecognised": list(snapshot.unrecognised),
     }

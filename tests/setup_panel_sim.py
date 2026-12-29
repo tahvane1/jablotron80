@@ -54,9 +54,10 @@ DEFAULT_DUMP = list(_default_dump())
 
 class SimulatedPanel:
 
-    def __init__(self, master="1234", dump=DEFAULT_DUMP, refuse=False, ignore_esc=0, mute_after=None):
+    def __init__(self, master="1234", dump=DEFAULT_DUMP, refuse=False, ignore_esc=0, mute_after=None, lost_answers=()):
         self.enter_keys = bytes([STAR, 0x80, *(0x80 + int(digit) for digit in master)])
         self.dump, self.refuse, self.ignore_esc, self.mute_after = dump, refuse, ignore_esc, mute_after
+        self.lost_answers = set(lost_answers)  # numbers of the key presses whose answer gets lost
         self.state = DISARMED
         self.writes, self.typed, self.queue = [], b"", []
 
@@ -69,7 +70,9 @@ class SimulatedPanel:
         if self.muted:
             return
         self.queue.append(bytes(data) + b"\xff")
-        self.queue.extend(self._answer(data[0]))
+        answer = self._answer(data[0])
+        if len(self.writes) not in self.lost_answers:
+            self.queue.extend(answer)
 
     def _answer(self, key):
         if key == ESC:

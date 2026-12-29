@@ -6,7 +6,7 @@ been setup"): the entry was shown as loaded, but its entities stayed with the ce
 
 import asyncio
 import sys
-from types import ModuleType, SimpleNamespace
+from types import ModuleType
 
 import pytest
 
@@ -18,7 +18,6 @@ from custom_components.jablotron80.const import (
     CONFIGURATION_PASSWORD,
     CONFIGURATION_SERIAL_PORT,
     DATA_JABLOTRON,
-    DATA_MODE_WARNING,
     DATA_OPTIONS_UPDATE_UNSUBSCRIBER,
     DATA_PANEL_SETUP,
     DOMAIN,
@@ -102,7 +101,6 @@ def _unload(unload_ok):
             Entry.entry_id: {
                 DATA_JABLOTRON: unit,
                 DATA_PANEL_SETUP: PanelSetup(unit, lambda: None),
-                DATA_MODE_WARNING: SimpleNamespace(close=lambda: None),
                 DATA_OPTIONS_UPDATE_UNSUBSCRIBER: lambda: unsubscribed.append(True),
             }
         }

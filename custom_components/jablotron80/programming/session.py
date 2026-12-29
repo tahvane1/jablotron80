@@ -15,9 +15,11 @@ LOGGER = logging.getLogger(__package__)
 
 # seconds
 IDLE_TIMEOUT = 30.0
-MODE_TIMEOUT = 30.0
+MODE_TIMEOUT = 15.0
 DUMP_TIMEOUT = 120.0
 LEAVE_TIMEOUT = 10.0
+# Home Assistant gives its stop listeners 100 s.
+CLOSE_TIMEOUT = 60.0
 POLL_INTERVAL = 0.1
 
 LEAVE_PRESSES = 3
@@ -29,6 +31,7 @@ SETUP_ERROR_MESSAGES = {
     "not_disarmed": "Disarm the whole system first, and leave service or maintenance mode.",
     "keypad_in_use": "Somebody is using a keypad. Try again in a moment.",
     "busy": "The panel is busy with another command. Try again in a moment.",
+    "no_answer": "The panel did not answer every key, so the code was not entered. Try again.",
     "mode_refused": "The panel did not enter maintenance mode. "
     "Check the master code in the integration's settings.",
     "too_many_refusals": "The panel refused the master code 3 times. More tries could cause a tamper alarm. "
@@ -73,7 +76,7 @@ class PanelSetup:
         """End a running read early, but leave the mode properly."""
         self._closing.set()
         if self.busy:
-            await asyncio.wait({self._task}, timeout=(3 * LEAVE_PRESSES + 1) * LEAVE_TIMEOUT)
+            await asyncio.wait({self._task}, timeout=CLOSE_TIMEOUT)
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
 
@@ -118,19 +121,29 @@ class PanelSetup:
         command = await self._cu.send_keypress_sequence(
             "*0" + self._cu._master_code, b"\xa1", b"\xb8\xff", max_retries=0, from_setup=True
         )
-        # The status tells whether it worked; the beeps may get lost.
-        await self._wait(lambda: self._in_maintenance() or self._closing.is_set(), MODE_TIMEOUT)
+
+        def stopped_early() -> bool:
+            return command._event.is_set() and not command.all_keys_sent
+
+        # The status tells whether it worked; the last beep may get lost.
+        await self._wait(
+            lambda: self._in_maintenance() or self._closing.is_set() or stopped_early(), MODE_TIMEOUT
+        )
         command.cancelled = True
         if self._in_maintenance():
             self._refusals = 0
         elif self._closing.is_set():
             raise SetupError("read_incomplete")
-        elif JablotronState.is_disarmed_state(self._cu.fresh_panel_state):
+        elif stopped_early():
+            raise SetupError("no_answer")
+        elif self._cu.fresh_panel_state is None:
+            raise SetupError("panel_unavailable")
+        elif self._disarmed():
             self._refusals += 1
             LOGGER.warning("The panel did not enter maintenance mode")
             raise SetupError("mode_refused")
         else:
-            raise SetupError("panel_unavailable")
+            raise SetupError("not_disarmed")
 
     async def _dump(self, snapshot: PanelSnapshot) -> None:
         command = await self._cu.queue_settings_command()
@@ -150,7 +163,7 @@ class PanelSetup:
             raise SetupError("read_incomplete")
 
     async def _leave(self) -> None:
-        """Press '#' until the panel reports that it is disarmed. The first press also clears typed keys."""
+        """Press '#' until the panel reports a normal state. The first press also clears typed keys."""
         left = False
         try:
             left = await self._press_until_left()
@@ -177,7 +190,7 @@ class PanelSetup:
                 if not await self._wait(command._event.is_set, deadline - now()):
                     return False
                 presses += 1
-                if await self._wait(self._disarmed, LEAVE_TIMEOUT):
+                if await self._wait(self._left_mode, LEAVE_TIMEOUT):
                     return True
             finally:
                 command.cancelled = True
@@ -186,6 +199,11 @@ class PanelSetup:
     def _in_maintenance(self) -> bool:
         state = self._cu.fresh_panel_state
         return state is not None and bool(JablotronState.is_maintenance_state(state))
+
+    def _left_mode(self) -> bool:
+        # Not "disarmed": somebody may have armed the system meanwhile.
+        state = self._cu.fresh_panel_state
+        return state is not None and not JablotronState.is_elevated_state(state)
 
     def _disarmed(self) -> bool:
         return JablotronState.is_disarmed_state(self._cu.fresh_panel_state)

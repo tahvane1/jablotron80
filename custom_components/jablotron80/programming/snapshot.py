@@ -13,6 +13,7 @@ from .registry import SETTINGS
 HEADER = 0xE6
 CODE_TABLE = b"\xe6\x06\x03"
 MAX_POSITION = 50
+SCHEDULE_SLOTS = 10
 EMPTY_DIGIT = 0x0F
 
 
@@ -25,7 +26,7 @@ class ScheduleSlot:
 
 @dataclass
 class DeviceSetup:
-    serial: Optional[str] = None
+    serial: Optional[str] = None  # "" = no wireless device at this address, None = not received
     reaction: Optional[int] = None
     section: Optional[int] = None
 
@@ -55,11 +56,11 @@ def _position(digits: bytes) -> int:
     return position
 
 
-def _serial(digits: bytes) -> Optional[str]:
+def _serial(digits: bytes) -> str:
     if any(digit > 0x0F for digit in digits):
         raise ValueError("not a hexadecimal digit")
     if digits[:2] == bytes([EMPTY_DIGIT, EMPTY_DIGIT]):
-        return None
+        return ""
     return f"{int(''.join(f'{digit:x}' for digit in digits), 16):08d}"
 
 

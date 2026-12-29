@@ -48,6 +48,22 @@ function table(headings, rows) {
     el('thead', {}, el('tr', {}, ...headings.map(text => el('th', {scope: 'col', textContent: text})))),
     el('tbody', {}, ...rows.map(cells => el('tr', {}, ...cells.map(cell => el('td', {}, cell)))))));
 }
+// [1,2,3,7] -> "1–3, 7"
+function ranges(numbers) {
+  const parts = [];
+  for (const number of numbers) {
+    const last = parts[parts.length - 1];
+    if (last && last[1] === number - 1) last[1] = number; else parts.push([number, number]);
+  }
+  return parts.map(([from, to]) => from === to ? `${from}` : `${from}–${to}`).join(', ');
+}
+// Something lost on the way must not look like "there is none".
+function list(rows, lost, empty, headings) {
+  return [
+    ...(lost.length ? [el('p', {className: 'error', textContent: `Not received: ${ranges(lost)}. Read again to complete the list.`})] : []),
+    ...(rows.length ? [table(headings, rows)] : lost.length ? [] : [el('p', {textContent: empty})]),
+  ];
+}
 function settingValue(item) {
   if (item.value === null) return missing();
   return item.text === null ? `Unknown (${item.value})` : item.text;
@@ -58,20 +74,18 @@ const TABS = {
     el('table', {className: 'settings'}, el('tbody', {}, ...data.settings.filter(item => item.group === group).map(item =>
       el('tr', {}, el('th', {scope: 'row', textContent: item.name}), el('td', {}, settingValue(item)))))),
   ]),
-  Schedule: data => data.schedule.length
-    ? [table(['Slot', 'Action', 'Every day at'], data.schedule.map(item => [String(item.slot), orMissing(item.action), item.time]))]
-    : [el('p', {textContent: 'No schedule is set.'})],
+  Schedule: data => list(
+    data.schedule.map(item => [String(item.slot), orMissing(item.action), item.time]),
+    data.missing.schedule, 'No schedule is set.', ['Slot', 'Action', 'Every day at']),
   Devices: data => [
     el('p', {}, 'Number of wired inputs: ', orMissing(data.wired_inputs)),
-    data.devices.length
-      ? table(['Address', 'Name', 'Model', 'Serial number', 'Reaction', 'Section'], data.devices.map(item =>
-        [String(item.id), item.name, item.model, item.serial || '–', orMissing(item.reaction), orMissing(item.section)]))
-      : el('p', {textContent: 'No devices were reported.'}),
+    ...list(data.devices.map(item =>
+      [String(item.id), item.name, item.model, item.serial || '–', orMissing(item.reaction), orMissing(item.section)]),
+    data.missing.devices, 'No devices are enrolled.', ['Address', 'Name', 'Model', 'Serial number', 'Reaction', 'Section']),
   ],
-  Codes: data => data.codes.length
-    ? [table(['Position', 'Name', 'Code', 'Card', 'Reaction', 'Section'], data.codes.map(item =>
-      [String(item.id), item.name, yesOrDash(item.has_code), yesOrDash(item.has_card), orMissing(item.reaction), orMissing(item.section)]))]
-    : [el('p', {textContent: 'No user codes are set.'})],
+  Codes: data => list(data.codes.map(item =>
+    [String(item.id), item.name, yesOrDash(item.has_code), yesOrDash(item.has_card), orMissing(item.reaction), orMissing(item.section)]),
+  data.missing.codes, 'No user codes are set.', ['Position', 'Name', 'Code', 'Card', 'Reaction', 'Section']),
   'Unrecognised records': data => data.unrecognised.length
     ? [el('p', {className: 'note', textContent: 'The panel sent these too, but their meaning is not known.'}),
       el('pre', {textContent: data.unrecognised.join('\n')})]

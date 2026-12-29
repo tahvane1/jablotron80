@@ -251,6 +251,59 @@ def test_close_leaves_the_mode_at_once():
     _run(panel, scenario)
 
 
+def test_lost_answer_is_not_a_refused_code():
+    # The packet loop stops at the first key without an answer, so the panel never saw a complete code.
+    panel = SimulatedPanel(lost_answers=[4, 9, 14, 19])
+
+    async def scenario(unit, setup, stuck):
+        session.MODE_TIMEOUT = 60.0
+        for _ in range(4):
+            await _fails(setup.read(), "no_answer")
+        assert panel.writes == (ENTER[:4] + [ESC]) * 4 and stuck == []
+        assert (await setup.read()).settings
+
+    _run(panel, scenario)
+
+
+def test_lost_last_answer_does_not_matter():
+    panel = SimulatedPanel(lost_answers=[6])
+
+    async def scenario(unit, setup, stuck):
+        assert (await setup.read()).settings and panel.writes == ENTER + [GET, ESC]
+
+    _run(panel, scenario)
+
+
+def test_panel_that_was_armed_meanwhile_gets_one_esc_and_no_warning():
+    panel = SimulatedPanel(refuse=True)
+
+    async def scenario(unit, setup, stuck):
+        caller = asyncio.create_task(setup.read())
+        await _until(lambda: len(panel.writes) == 6)
+        panel.state = ARMED
+        with pytest.raises(SetupError) as error:
+            await caller
+        assert error.value.code != "still_in_mode"
+        assert panel.writes == ENTER + [ESC] and stuck == []
+
+    _run(panel, scenario)
+
+
+def test_stopping_home_assistant_leaves_the_mode_first():
+    panel = SimulatedPanel(dump=[])
+
+    async def scenario(unit, setup, stuck):
+        session.DUMP_TIMEOUT = 60.0
+        unit.before_stop = setup.close
+        caller = asyncio.create_task(setup.read())
+        await _until(lambda: GET in panel.writes)
+        await asyncio.wait_for(unit._stop_with_home_assistant(None), 5)
+        await _fails(caller, "read_incomplete")
+        assert panel.state == DISARMED and unit._stop.is_set()
+
+    _run(panel, scenario)
+
+
 def test_slow_bus_after_a_lost_end_of_dump_still_gets_the_esc():
     # The packet loop looks for the end of the dump in up to 300 records. It must let go when we give up,
     # or no '#' is sent before the presses are used up.

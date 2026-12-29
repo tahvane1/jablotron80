@@ -48,7 +48,8 @@ def test_devices_and_schedule():
         rec(0xE6, 6, 0, 0, 6, F, F, 0, 0, 0, 0),
         rec(0xE6, 6, 4, 2, 1, 2, 2, 3, 0),
     )
-    assert snapshot.devices[5] == DeviceSetup("04743821", 1, 3) and snapshot.devices[6].serial is None
+    assert snapshot.devices[5] == DeviceSetup("04743821", 1, 3)
+    assert snapshot.devices[6].serial == "", "an empty address differs from a lost record (None)"
     assert snapshot.schedule == {2: ScheduleSlot(1, 22, 30)}
 
 

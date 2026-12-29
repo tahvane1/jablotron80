@@ -14,7 +14,6 @@ import voluptuous as vol
 import custom_components.jablotron80 as integration
 from custom_components.jablotron80.const import (
     DATA_JABLOTRON,
-    DATA_MODE_WARNING,
     DATA_OPTIONS_UPDATE_UNSUBSCRIBER,
     DATA_PANEL_SETUP,
     DOMAIN,
@@ -141,12 +140,34 @@ def test_read_returns_described_values_without_pins(api):
 
 
 def test_not_received_is_null_and_unknown_keeps_its_number():
-    described = describe(build_unit(), fed(rec(0xE6, 3, 0, 7), rec(0xE6, 6, 1, 0, 1, 0x0B, 7)))
+    empty_address = rec(0xE6, 6, 0, 0, 1, 15, 15, 0, 0, 0, 0)
+    described = describe(build_unit(), fed(rec(0xE6, 3, 0, 7), empty_address, rec(0xE6, 6, 1, 0, 1, 0x0B, 7)))
     values = {item["record"]: (item["value"], item["text"]) for item in described["settings"]}
     assert list(values) == list(SETTINGS)
     assert values["30"] == (7, None) and values["20"] == (None, None)
     assert described["wired_inputs"] is None and described["read_at"] is None
     assert described["devices"][0]["reaction"] == "Unknown (11)" and described["devices"][0]["section"] == "Unknown (7)"
+
+
+def _without(*prefixes):
+    return fed(*(record for record in DEFAULT_DUMP if not record.startswith(prefixes)))
+
+
+def test_lost_records_are_reported_instead_of_looking_empty():
+    complete = describe(build_unit(), fed(*DEFAULT_DUMP))
+    assert complete["missing"] == {"schedule": [], "devices": [], "codes": []}
+    lost = describe(
+        build_unit(),
+        _without(
+            bytes([0xE6, 6, 0, 0, 5]),
+            bytes([0xE6, 6, 0, 0, 2]),
+            bytes([0xE6, 6, 3, 0, 7]),
+            bytes([0xE6, 6, 4, 2]),
+        ),
+    )
+    assert lost["missing"] == {"schedule": [2], "devices": [2, 5], "codes": [7]}
+    assert [item["id"] for item in lost["devices"]] == [1, 3, 4], "nobody knows whether 2 is wired"
+    assert lost["codes"] == [] and lost["schedule"] == []
 
 
 def test_wireless_device_at_a_wired_address_is_not_called_wired():
@@ -247,15 +268,14 @@ def _unload(frontend, others):
     hass.data[DOMAIN]["a"] = {
         DATA_JABLOTRON: part("unit", "shutdown", True),
         DATA_PANEL_SETUP: part("setup", "close", True),
-        DATA_MODE_WARNING: part("warning", "close"),
         DATA_OPTIONS_UPDATE_UNSUBSCRIBER: lambda: None,
     }
     assert asyncio.run(integration.async_unload_entry(hass, SimpleNamespace(entry_id="a"))) is True
     return order
 
 
-def test_unload_ends_the_session_before_the_connection(frontend):
-    assert _unload(frontend, {}) == ["platforms", "setup", "warning", "unit"]
+def test_unload_ends_the_session_first_and_keeps_a_warning(frontend):
+    assert _unload(frontend, {}) == ["platforms", "setup", "unit"]
     assert frontend.removed == ["jablotron80-setup"]
 
 

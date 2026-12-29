@@ -16,7 +16,8 @@ Home Assistant puts the panel into maintenance mode with the master code from th
 settings, and leaves the mode again. **The alarm does not protect the house during that time**, and arming or disarming from
 Home Assistant is refused. The values are kept until the integration is reloaded or Home Assistant restarts.
 
-- **Not received**: the panel did not send this value, or it got lost. Read again. Some panels do not send everything.
+- **Not received**: the panel did not send this value, or it got lost. Above a list it names the missing addresses,
+  positions or slots. Read again. Some panels do not send everything.
 - **Unknown (7)**: the panel sent a value that the manual does not describe.
 - **Unrecognised records**: data whose meaning is not known.
 
@@ -30,6 +31,7 @@ The page shows only whether a user has a code or a card. PINs and card numbers n
 | Disarm the whole system first, and leave service or maintenance mode. | Disarm all sections. If somebody works in service mode, wait until they are done. |
 | Somebody is using a keypad. | Wait 10 seconds after the last key press, then try again. |
 | The panel is busy with another command. | Try again. If it stays, reload the integration. |
+| The panel did not answer every key. | Try again. The code was not entered completely, so this does not count as a wrong code. |
 | The panel did not enter maintenance mode. | Usually the master code was changed on the keypad. Correct it in the integration. |
 | The panel refused the master code 3 times. | Correct the code first, then reload the integration. After 10 wrong codes in a row the panel raises a tamper alarm, so Home Assistant stops at 3. |
 | The panel did not send all of its settings. | Try again. The previous values stay on the page. |

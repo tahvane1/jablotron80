@@ -49,7 +49,9 @@ def test_elevated_at_start_warns(warning, state):
 
 
 def test_installer_entering_later_does_not_warn(warning):
-    for state in (DISARMED, SERVICE, SERVICE, DISARMED):
+    warning.panel_state(DISARMED)
+    warning.calls.clear()
+    for state in (SERVICE, SERVICE, DISARMED):
         warning.panel_state(state)
     assert warning.calls == []
 
@@ -72,6 +74,7 @@ def test_show_twice_creates_once_and_works_again_later(warning):
 
 def test_show_after_a_session_is_removed_by_the_first_normal_state(warning):
     warning.panel_state(DISARMED)
+    warning.calls.clear()
     warning.show()
     warning.panel_state(MAINTENANCE)
     assert "dismiss" not in warning.names()
@@ -79,12 +82,22 @@ def test_show_after_a_session_is_removed_by_the_first_normal_state(warning):
     assert "dismiss" in warning.names()
 
 
-def test_close_removes_it(warning):
-    warning.close()
-    assert warning.calls == []
+def test_first_normal_state_removes_a_warning_from_before_a_reload(warning):
+    # The warning outlives unloading, because the panel may still be in the mode.
+    warning.panel_state(DISARMED)
+    warning.panel_state(DISARMED)
+    assert warning.names() == ["dismiss", "resolved"]
+
+
+def test_armed_panel_ends_the_warning(warning):
     warning.show()
-    warning.close()
+    warning.panel_state(0x43)
     assert warning.names()[-2:] == ["dismiss", "resolved"]
+
+
+def test_clear_when_the_entry_is_removed(warning):
+    warning.clear()
+    assert warning.names() == ["dismiss", "resolved"]
 
 
 def test_issue_text_exists_in_every_language():

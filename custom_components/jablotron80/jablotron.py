@@ -713,6 +713,8 @@ class JablotronCommand:
     # Set when nobody waits for this command any more. None of its keys may be sent from then on: it can
     # carry an access code, and the connection may come back much later.
     cancelled: bool = False
+    # Whether the last key was sent. The sending stops at the first key that gets no answer.
+    all_keys_sent: bool = False
 
     def __post_init__(self) -> None:
         self._event = asyncio.Event()
@@ -761,6 +763,7 @@ class JablotronConnection:
         self.update_devices = False
         # #181: state byte of the last status frame read, None if none came since the last key was sent
         self._panel_state = None
+        self.panel_state_listener: Optional[Callable[[int], None]] = None
         # #97: track when we last received data so a watchdog can detect a
         # silently dead connection (the HID read blocks without a timeout).
         self._last_data_time = time.monotonic()
@@ -893,6 +896,8 @@ class JablotronConnection:
             if len(record) == 10 and record[0] == 0xED and record[-1] == 0xFF:
                 if JablotronMessage.check_crc(record):
                     self._panel_state = record[1]
+                    if self.panel_state_listener is not None:
+                        self.panel_state_listener(record[1])
 
     async def _clear_key_entry(self) -> None:
         """Press '#' so that keys the panel already has do not become part of the next code (#181)."""
@@ -1009,6 +1014,7 @@ class JablotronConnection:
                                 self._note_own_keypress(send_cmd.code[i])
                                 await asyncio.to_thread(self._connection.write, cmd)
                                 LOGGER.debug(f"keypress sent, sequence:{i}")
+                                send_cmd.all_keys_sent = i == len(send_cmd.code) - 1
 
                             found = await self.read_until_found(accepted_prefix)
                             if found:
@@ -1862,7 +1868,8 @@ class JA80CentralUnit(object):
         # press keys on the bus.
         self.setup_active: bool = False
         self.setup_record_listener: Optional[Callable[[bytes], None]] = None
-        self.panel_state_listener: Optional[Callable[[int], None]] = None
+        # Awaited when Home Assistant stops, while the connection still works.
+        self.before_stop: Optional[Callable[[], Any]] = None
         self._last_state = None
         self._mode = None
 
@@ -1972,13 +1979,12 @@ class JA80CentralUnit(object):
         """
         global _loop
 
-        async def shutdown_event(_):
-            await self.shutdown()
-
         LOGGER.info("initializing")
         await self._connection.connect()
         if not self._hass is None:
-            self._unsub_stop_listener = self._hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, shutdown_event)
+            self._unsub_stop_listener = self._hass.bus.async_listen(
+                EVENT_HOMEASSISTANT_STOP, self._stop_with_home_assistant
+            )
         _loop = asyncio.get_running_loop()
         self._tasks = [
             asyncio.create_task(coroutine)
@@ -2001,6 +2007,15 @@ class JA80CentralUnit(object):
     def fresh_panel_state(self) -> Optional[int]:
         """State byte of the last status received after our last key press, None if there was none yet."""
         return self._connection._panel_state
+
+    @property
+    def panel_state_listener(self) -> Optional[Callable[[int], None]]:
+        """Called with the state byte of every status received, also when nothing changed."""
+        return self._connection.panel_state_listener
+
+    @panel_state_listener.setter
+    def panel_state_listener(self, listener: Optional[Callable[[int], None]]) -> None:
+        self._connection.panel_state_listener = listener
 
     @property
     def command_idle(self) -> bool:
@@ -2779,8 +2794,6 @@ class JA80CentralUnit(object):
 
         status = data[1]
         self._havestate.set()
-        if self.panel_state_listener is not None:
-            self.panel_state_listener(status)
 
         activity = data[2] & 0x3F  # take lower bit below 0x40
         detail = data[3]
@@ -3508,6 +3521,13 @@ class JA80CentralUnit(object):
         )
         await self._connection.add_command(command)
         return command
+
+    async def _stop_with_home_assistant(self, _event) -> None:
+        try:
+            if self.before_stop is not None:
+                await self.before_stop()
+        finally:
+            await self.shutdown()
 
     async def shutdown(self) -> None:
         self._connection.shutdown()
