@@ -65,8 +65,10 @@ if __name__ == "__main__":
         CABLE_MODEL_JA80T,
     )
     import hid_identity
+    from errors import JablotronException
 else:
     from . import hid_identity
+    from .errors import JablotronException
     from .const import (
         CONFIGURATION_SERIAL_PORT,
         CONFIGURATION_NUMBER_OF_WIRED_DEVICES,
@@ -708,6 +710,9 @@ class JablotronCommand:
 
     # #167/#168: automatic background commands that must not be sent while somebody uses a keypad.
     keypad_holdoff: bool = False
+    # Set when nobody waits for this command any more. None of its keys may be sent from then on: it can
+    # carry an access code, and the connection may come back much later.
+    cancelled: bool = False
 
     def __post_init__(self) -> None:
         self._event = asyncio.Event()
@@ -860,13 +865,17 @@ class JablotronConnection:
         await self._cmd_q.put(command)
 
     async def _get_command(self) -> Union[JablotronCommand, None]:
-        if self._cmd_q.empty():
-            return None
-        cmd = await self._cmd_q.get()
-        if self._cmd_list:
-            self._cmd_list.pop(0)
-        self._send_cmd = cmd  # mark in flight for de-duplication
-        return cmd
+        while not self._cmd_q.empty():
+            cmd = await self._cmd_q.get()
+            if self._cmd_list:
+                self._cmd_list.pop(0)
+            if cmd.cancelled:
+                cmd.confirm(False)
+                self._cmd_q.task_done()
+                continue
+            self._send_cmd = cmd  # mark in flight for de-duplication
+            return cmd
+        return None
 
     async def _forward_records(self, records: List[bytearray]) -> None:
         # #97: any data at all means the connection is alive; record the time so
@@ -982,8 +991,13 @@ class JablotronConnection:
                             LOGGER.debug(f"{send_cmd} dropped, a keypad is in use")
                             held_off = True
                             break
+                        if send_cmd.cancelled:
+                            break
 
                         for i in range(len(send_cmd.code)):
+                            if send_cmd.cancelled:
+                                accepted = False
+                                break
                             accepted_prefix = (
                                 send_cmd.accepted_prefix if i == len(send_cmd.code) - 1 else b"\xa0\xff"
                             )
@@ -1842,6 +1856,11 @@ class JA80CentralUnit(object):
         self._code_last_used_wall = {}
         self._device_query_pending = False
         self._force_query = False
+        # Used by the setup page (programming/session.py). While a setup session is active nothing else may
+        # press keys on the bus.
+        self.setup_active: bool = False
+        self.setup_record_listener: Optional[Callable[[bytes], None]] = None
+        self.panel_state_listener: Optional[Callable[[int], None]] = None
         self._last_state = None
         self._mode = None
 
@@ -1975,6 +1994,15 @@ class JA80CentralUnit(object):
             await self.shutdown()
             raise
         LOGGER.info(f"initialization done.")
+
+    @property
+    def fresh_panel_state(self) -> Optional[int]:
+        """State byte of the last status received after our last key press, None if there was none yet."""
+        return self._connection._panel_state
+
+    @property
+    def command_idle(self) -> bool:
+        return self._connection._cmd_q.empty() and self._connection._send_cmd is None
 
     def is_code_required_for_arm(self) -> bool:
         value = self._settings.get_setting(JablotronSettings.SETTING_ARM_WITHOUT_CODE)
@@ -2729,6 +2757,8 @@ class JA80CentralUnit(object):
         # Alarm-only users can suppress automatic queries while allowing a
         # deliberate manual refresh and explicit commands.
         # State packets still report A / AB / ABC and disarmed.
+        if self.setup_active:
+            return
         if not manual and not (self._options or {}).get(
             CONFIGURATION_QUERY_DETECTOR_ACTIVITY,
             DEFAULT_CONFIGURATION_QUERY_DETECTOR_ACTIVITY,
@@ -2747,6 +2777,8 @@ class JA80CentralUnit(object):
 
         status = data[1]
         self._havestate.set()
+        if self.panel_state_listener is not None:
+            self.panel_state_listener(status)
 
         activity = data[2] & 0x3F  # take lower bit below 0x40
         detail = data[3]
@@ -3053,6 +3085,8 @@ class JA80CentralUnit(object):
             pass
 
     def _process_settings(self, data: bytearray, packet_data: str) -> None:
+        if data[0] == 0xE6 and self.setup_record_listener is not None:
+            self.setup_record_listener(bytes(data))
         setting_type_1 = data[1]
         if setting_type_1 == 0x02:
             # E6 02 05 00 4C FF
@@ -3359,7 +3393,7 @@ class JA80CentralUnit(object):
         await self._connection.add_command(command)
         return command
 
-    async def send_settings_command(self) -> None:
+    async def queue_settings_command(self) -> JablotronCommand:
         # if self.system_status in self.STATUS_ELEVATED:
         command = JablotronCommand(
             name="Get settings",
@@ -3373,7 +3407,10 @@ class JA80CentralUnit(object):
             max_records=300,
         )
         await self._connection.add_command(command)
-        return await command.wait_for_confirmation()
+        return command
+
+    async def send_settings_command(self) -> bool:
+        return await (await self.queue_settings_command()).wait_for_confirmation()
 
     async def send_detail_command(self, keypad_holdoff: bool = False) -> None:
         await self._connection.add_command(
@@ -3440,7 +3477,10 @@ class JA80CentralUnit(object):
         *,
         max_retries: int = 2,
         purpose: str = None,
-    ) -> None:
+        from_setup: bool = False,
+    ) -> JablotronCommand:
+        if self.setup_active and not from_setup:
+            raise JablotronException("The alarm panel is being configured. Try again when it is finished.")
 
         value = b""
 
@@ -3456,16 +3496,16 @@ class JA80CentralUnit(object):
         if isinstance(accepted_prefix, bytes):
             accepted_prefix = (accepted_prefix,)
 
-        await self._connection.add_command(
-            JablotronCommand(
-                name=f"key sequence {name}",
-                code=value,
-                accepted_prefix=tuple(prefix + b"\xff" for prefix in accepted_prefix),
-                complete_prefix=complete_prefix,
-                max_retries=max_retries,
-                purpose=purpose,
-            )
+        command = JablotronCommand(
+            name=f"key sequence {name}",
+            code=value,
+            accepted_prefix=tuple(prefix + b"\xff" for prefix in accepted_prefix),
+            complete_prefix=complete_prefix,
+            max_retries=max_retries,
+            purpose=purpose,
         )
+        await self._connection.add_command(command)
+        return command
 
     async def shutdown(self) -> None:
         self._connection.shutdown()
