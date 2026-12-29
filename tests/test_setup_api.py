@@ -1,0 +1,279 @@
+"""The administrator's WebSocket commands of the setup page, its registration, and the wiring in the entry."""
+
+import asyncio
+import importlib
+import json
+import logging
+import sys
+from types import ModuleType, SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+import voluptuous as vol
+
+import custom_components.jablotron80 as integration
+from custom_components.jablotron80.const import (
+    DATA_JABLOTRON,
+    DATA_MODE_WARNING,
+    DATA_OPTIONS_UPDATE_UNSUBSCRIBER,
+    DATA_PANEL_SETUP,
+    DOMAIN,
+)
+from custom_components.jablotron80.programming.registry import SETTINGS
+from custom_components.jablotron80.programming.session import PanelSetup, SetupError
+from custom_components.jablotron80.programming.view import describe
+from setup_panel_sim import DEFAULT_DUMP, DISARMED, MAINTENANCE, SimulatedPanel, build_unit, rec, running_unit
+from test_setup_snapshot import fed
+
+
+@pytest.fixture
+def api(monkeypatch):
+    ws = ModuleType("homeassistant.components.websocket_api")
+
+    def websocket_command(schema):
+        def wrap(function):
+            function.schema = vol.Schema({vol.Required("id"): int, **schema})
+            return function
+
+        return wrap
+
+    def require_admin(function):
+        function.admin = True
+        return function
+
+    ws.websocket_command, ws.require_admin = websocket_command, require_admin
+    ws.async_response = lambda function: function
+    ws.registered = []
+    ws.async_register_command = lambda hass, function: ws.registered.append(function)
+    monkeypatch.setitem(sys.modules, ws.__name__, ws)
+    monkeypatch.setattr(sys.modules["homeassistant.components"], "websocket_api", ws, raising=False)
+    name = "custom_components.jablotron80.programming.api"
+    monkeypatch.delitem(sys.modules, name, raising=False)
+    module = importlib.import_module(name)
+    module.stub = ws
+    return module
+
+
+class Connection:
+    def __init__(self):
+        self.result = self.error = None
+
+    def send_result(self, id_, result):
+        json.dumps(result)
+        self.result = result
+
+    def send_error(self, id_, code, message):
+        self.error = (code, message)
+
+
+def _hass(**setups):
+    entries = [SimpleNamespace(entry_id=entry_id, title=f"Title {entry_id}") for entry_id in setups]
+    return SimpleNamespace(
+        data={DOMAIN: {"user_codes": object(), **{k: v for k, v in setups.items() if v is not None}}},
+        config_entries=SimpleNamespace(async_entries=lambda domain: entries if domain == DOMAIN else []),
+    )
+
+
+def _call(function, hass, **message):
+    connection = Connection()
+    message = function.schema({"id": 1, **message})
+    asyncio.run(function(hass, connection, message))
+    return connection
+
+
+def _runtime(read=None, snapshot=None, busy=False):
+    setup = SimpleNamespace(read=read, snapshot=snapshot, busy=busy)
+    return {DATA_JABLOTRON: build_unit(), DATA_PANEL_SETUP: setup}
+
+
+def test_both_commands_require_admin_and_are_registered_once(api):
+    hass = _hass()
+    api.async_setup_api(hass)
+    api.async_setup_api(hass)
+    assert api.stub.registered == [api.ws_get, api.ws_read]
+    assert all(function.admin for function in api.stub.registered)
+
+
+def test_get_before_the_first_read_has_no_snapshot(api):
+    answer = _call(api.ws_get, _hass(a=_runtime(), b=_runtime(busy=True)), type="jablotron80/setup/get").result
+    assert answer == {
+        "panels": [{"entry_id": "a", "title": "Title a"}, {"entry_id": "b", "title": "Title b"}],
+        "entry_id": "a",
+        "busy": False,
+        "snapshot": None,
+    }
+    second = _call(api.ws_get, _hass(a=_runtime(), b=_runtime(busy=True)), type="jablotron80/setup/get", entry_id="b")
+    assert second.result["entry_id"] == "b" and second.result["busy"] is True
+
+
+def test_get_without_a_loaded_panel(api):
+    answer = _call(api.ws_get, _hass(a=None), type="jablotron80/setup/get").result
+    assert answer == {"panels": [], "entry_id": None, "busy": False, "snapshot": None}
+
+
+def test_read_returns_described_values_without_pins(api):
+    async def scenario():
+        panel = SimulatedPanel()
+        async with running_unit(panel) as unit:
+            hass = _hass(a={DATA_JABLOTRON: unit, DATA_PANEL_SETUP: PanelSetup(unit, lambda: None)})
+            connection = Connection()
+            await api.ws_read(hass, connection, {"id": 1, "type": "jablotron80/setup/read", "entry_id": "a"})
+            await api.ws_get(hass, second := Connection(), {"id": 2, "type": "jablotron80/setup/get"})
+            return connection.result, second.result
+
+    read, get = asyncio.run(scenario())
+    snapshot = read["snapshot"]
+    assert get["snapshot"] == snapshot
+    assert snapshot["settings"][0] == {
+        "record": "20",
+        "group": "Delays and alarm",
+        "name": "Exit delay",
+        "value": 3,
+        "text": "30 s",
+    }
+    assert snapshot["wired_inputs"] == 4
+    assert snapshot["schedule"] == [{"slot": 2, "action": "Arm all", "time": "22:30"}]
+    assert [device["id"] for device in snapshot["devices"]] == [1, 2, 3, 4, 5]
+    assert snapshot["devices"][4]["serial"] == "04743821" and snapshot["devices"][4]["model"] == "JA-81F"
+    (code,) = snapshot["codes"]
+    assert (code["id"], code["has_code"], code["has_card"], code["reaction"]) == (7, True, False, "Natural")
+    assert not [pin for pin in ("4321", "1234", "8080") if pin in json.dumps(read)]
+
+
+def test_not_received_is_null_and_unknown_keeps_its_number():
+    described = describe(build_unit(), fed(rec(0xE6, 3, 0, 7), rec(0xE6, 6, 1, 0, 1, 0x0B, 7)))
+    values = {item["record"]: (item["value"], item["text"]) for item in described["settings"]}
+    assert list(values) == list(SETTINGS)
+    assert values["30"] == (7, None) and values["20"] == (None, None)
+    assert described["wired_inputs"] is None and described["read_at"] is None
+    assert described["devices"][0]["reaction"] == "Unknown (11)" and described["devices"][0]["section"] == "Unknown (7)"
+
+
+def test_wireless_device_at_a_wired_address_is_not_called_wired():
+    unit = build_unit()
+    unit.get_device(2).model = "wired"
+    described = describe(unit, fed(rec(0xE6, 6, 0, 0, 2, 4, 8, 6, 2, 8, 0xD), rec(0xE6, 6, 0, 0, 1, 15, 15, 0, 0, 0, 0)))
+    assert [(item["id"], item["model"]) for item in described["devices"]] == [(1, "wired"), (2, "")]
+
+
+def test_describe_creates_no_devices_or_codes():
+    unit = build_unit()
+    before = (dict(unit._devices), dict(unit._codes))
+    describe(unit, fed(*DEFAULT_DUMP))
+    assert (dict(unit._devices), dict(unit._codes)) == before
+
+
+def test_setup_error_reaches_the_page_with_its_code(api):
+    hass = _hass(a=_runtime(read=AsyncMock(side_effect=SetupError("not_disarmed"))))
+    error = _call(api.ws_read, hass, type="jablotron80/setup/read", entry_id="a").error
+    assert error[0] == "not_disarmed" and "Disarm" in error[1]
+
+
+def test_unexpected_error_is_not_shown_or_logged_in_full(api, caplog):
+    caplog.set_level(logging.DEBUG)
+    hass = _hass(a=_runtime(read=AsyncMock(side_effect=RuntimeError("keys *01234"))))
+    error = _call(api.ws_read, hass, type="jablotron80/setup/read", entry_id="a").error
+    assert error == ("operation_failed", "Reading failed.")
+    assert "1234" not in caplog.text and "RuntimeError" in caplog.text
+
+
+def test_unknown_entry(api):
+    for function, name in ((api.ws_read, "read"), (api.ws_get, "get")):
+        for entry_id in ("other", "user_codes"):
+            call = _call(function, _hass(a=_runtime()), type=f"jablotron80/setup/{name}", entry_id=entry_id)
+            assert call.error[0] == "not_found" and call.result is None
+
+
+@pytest.fixture
+def frontend(monkeypatch):
+    http = ModuleType("homeassistant.components.http")
+    http.StaticPathConfig = lambda *args: args
+    custom = ModuleType("homeassistant.components.panel_custom")
+    custom.async_register_panel = AsyncMock()
+    ui = ModuleType("homeassistant.components.frontend")
+    ui.removed = []
+    ui.async_remove_panel = lambda hass, path: ui.removed.append(path)
+    loader = ModuleType("homeassistant.loader")
+    loader.async_get_integration = AsyncMock(return_value=SimpleNamespace(version="1.2"))
+    for module in (http, custom, ui, loader):
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+        parent = "homeassistant.components" if ".components." in module.__name__ else "homeassistant"
+        monkeypatch.setattr(sys.modules[parent], module.__name__.rsplit(".", 1)[1], module, raising=False)
+    name = "custom_components.jablotron80.frontend"
+    monkeypatch.delitem(sys.modules, name, raising=False)
+    module = importlib.import_module(name)
+    module.register, module.removed = custom.async_register_panel, ui.removed
+    return module
+
+
+def test_page_registered_once_and_removed_once(frontend):
+    hass = SimpleNamespace(data={})
+
+    async def scenario():
+        frontend.async_remove_panel(hass)
+        await asyncio.gather(frontend.async_setup_panel(hass), frontend.async_setup_panel(hass))
+        frontend.async_remove_panel(hass)
+        frontend.async_remove_panel(hass)
+        await frontend.async_setup_panel(hass)
+
+    asyncio.run(scenario())
+    assert frontend.register.await_count == 2 and frontend.removed == ["jablotron80-setup"]
+    options = frontend.register.await_args.kwargs
+    assert options["require_admin"] is True and options["embed_iframe"] is False
+    assert options["frontend_url_path"] == "jablotron80-setup"
+    assert options["webcomponent_name"] == "jablotron-setup-panel"
+    assert options["module_url"] == "/jablotron80/frontend/jablotron-setup-panel.js?v=1.2"
+
+
+def _unload(frontend, others):
+    order = []
+
+    class Hass:
+        data = {DOMAIN: {"user_codes": object(), "frontend_ready": True, "setup_panel_ready": True, **others}}
+
+        @property
+        def config_entries(self):
+            return self
+
+        async def async_unload_platforms(self, entry, platforms):
+            order.append("platforms")
+            return True
+
+    def part(name, method, awaited=False):
+        call = AsyncMock(side_effect=lambda: order.append(name)) if awaited else lambda: order.append(name)
+        return SimpleNamespace(**{method: call})
+
+    hass = Hass()
+    hass.data[DOMAIN]["a"] = {
+        DATA_JABLOTRON: part("unit", "shutdown", True),
+        DATA_PANEL_SETUP: part("setup", "close", True),
+        DATA_MODE_WARNING: part("warning", "close"),
+        DATA_OPTIONS_UPDATE_UNSUBSCRIBER: lambda: None,
+    }
+    assert asyncio.run(integration.async_unload_entry(hass, SimpleNamespace(entry_id="a"))) is True
+    return order
+
+
+def test_unload_ends_the_session_before_the_connection(frontend):
+    assert _unload(frontend, {}) == ["platforms", "setup", "warning", "unit"]
+    assert frontend.removed == ["jablotron80-setup"]
+
+
+def test_page_stays_while_another_panel_is_loaded(frontend):
+    _unload(frontend, {"b": {DATA_JABLOTRON: object()}})
+    assert frontend.removed == []
+
+
+def test_unload_during_a_read_leaves_the_mode(frontend):
+    async def scenario():
+        panel = SimulatedPanel(dump=[])
+        async with running_unit(panel) as unit:
+            setup = PanelSetup(unit, lambda: None)
+            reading = asyncio.create_task(setup.read())
+            while panel.state != MAINTENANCE:
+                await asyncio.sleep(0.01)
+            await setup.close()
+            assert panel.state == DISARMED
+            await asyncio.gather(reading, return_exceptions=True)
+
+    asyncio.run(scenario())

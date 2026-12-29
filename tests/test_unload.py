@@ -5,6 +5,10 @@ been setup"): the entry was shown as loaded, but its entities stayed with the ce
 """
 
 import asyncio
+import sys
+from types import ModuleType, SimpleNamespace
+
+import pytest
 
 import custom_components.jablotron80 as integration
 import custom_components.jablotron80.jablotron as jablotron
@@ -14,9 +18,19 @@ from custom_components.jablotron80.const import (
     CONFIGURATION_PASSWORD,
     CONFIGURATION_SERIAL_PORT,
     DATA_JABLOTRON,
+    DATA_MODE_WARNING,
     DATA_OPTIONS_UPDATE_UNSUBSCRIBER,
+    DATA_PANEL_SETUP,
     DOMAIN,
 )
+from custom_components.jablotron80.programming.session import PanelSetup
+
+
+@pytest.fixture(autouse=True)
+def frontend(monkeypatch):
+    module = ModuleType("custom_components.jablotron80.frontend")
+    module.async_remove_panel = lambda hass: None
+    monkeypatch.setitem(sys.modules, module.__name__, module)
 
 
 def _build_unit(hass=None):
@@ -87,6 +101,8 @@ def _unload(unload_ok):
         hass.data[DOMAIN] = {
             Entry.entry_id: {
                 DATA_JABLOTRON: unit,
+                DATA_PANEL_SETUP: PanelSetup(unit, lambda: None),
+                DATA_MODE_WARNING: SimpleNamespace(close=lambda: None),
                 DATA_OPTIONS_UPDATE_UNSUBSCRIBER: lambda: unsubscribed.append(True),
             }
         }

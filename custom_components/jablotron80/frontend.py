@@ -1,4 +1,4 @@
-"""Serve only the bundled, optional dashboard module; never modify dashboards."""
+"""Serve the bundled dashboard module and the administrator's setup page; never modify dashboards."""
 
 import asyncio
 from pathlib import Path
@@ -7,15 +7,19 @@ from homeassistant.components.http import StaticPathConfig
 
 from .const import DOMAIN
 
-RESOURCE_URL = "/jablotron80/frontend/jablotron-user-code-card.js"
+BASE_URL = "/jablotron80/frontend"
+RESOURCE_URL = f"{BASE_URL}/jablotron-user-code-card.js"
+SETUP_PANEL_URL = f"{BASE_URL}/jablotron-setup-panel.js"
+SETUP_PANEL_PATH = "jablotron80-setup"
 _DATA_LOCK = "frontend_setup_lock"
 _DATA_READY = "frontend_ready"
+_DATA_PANEL_READY = "setup_panel_ready"
 
 
 async def async_setup_frontend(hass):
     """Register once, including concurrent config-entry setup and reloads.
 
-    Only this public JavaScript file is exposed. Credentials and key files are
+    Only these public JavaScript files are exposed. Credentials and key files are
     never served. Resource selection remains an explicit dashboard-owner choice.
     """
     data = hass.data.setdefault(DOMAIN, {})
@@ -23,6 +27,43 @@ async def async_setup_frontend(hass):
     async with lock:
         if data.get(_DATA_READY):
             return
-        path = Path(__file__).parent / "frontend" / "jablotron-user-code-card.js"
-        await hass.http.async_register_static_paths([StaticPathConfig(RESOURCE_URL, str(path), False)])
+        folder = Path(__file__).parent / "frontend"
+        await hass.http.async_register_static_paths(
+            [
+                StaticPathConfig(url, str(folder / url.rsplit("/", 1)[1]), False)
+                for url in (RESOURCE_URL, SETUP_PANEL_URL)
+            ]
+        )
         data[_DATA_READY] = True
+
+
+async def async_setup_panel(hass):
+    """Show the setup page in the sidebar of administrators."""
+    from homeassistant.components.panel_custom import async_register_panel
+    from homeassistant.loader import async_get_integration
+
+    data = hass.data.setdefault(DOMAIN, {})
+    lock = data.setdefault(_DATA_LOCK, asyncio.Lock())
+    async with lock:
+        if data.get(_DATA_PANEL_READY):
+            return
+        integration = await async_get_integration(hass, DOMAIN)
+        await async_register_panel(
+            hass,
+            frontend_url_path=SETUP_PANEL_PATH,
+            webcomponent_name="jablotron-setup-panel",
+            sidebar_title="Alarm panel setup",
+            sidebar_icon="mdi:shield-cog",
+            # The version makes browsers load the new file after an update.
+            module_url=f"{SETUP_PANEL_URL}?v={integration.version}",
+            embed_iframe=False,
+            require_admin=True,
+        )
+        data[_DATA_PANEL_READY] = True
+
+
+def async_remove_panel(hass):
+    from homeassistant.components.frontend import async_remove_panel as remove
+
+    if hass.data.get(DOMAIN, {}).pop(_DATA_PANEL_READY, False):
+        remove(hass, SETUP_PANEL_PATH)

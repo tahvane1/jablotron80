@@ -13,7 +13,9 @@ from homeassistant.helpers import device_registry as dr, config_validation as cv
 from .const import (
     DOMAIN,
     DATA_JABLOTRON,
+    DATA_MODE_WARNING,
     DATA_OPTIONS_UPDATE_UNSUBSCRIBER,
+    DATA_PANEL_SETUP,
     NAME,
     CABLE_MODEL,
     MANUFACTURER,
@@ -43,10 +45,14 @@ async def async_setup(hass: HomeAssistant, config: dict):
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from .user_code_api import async_setup_user_codes
-    from .frontend import async_setup_frontend
+    from .frontend import async_setup_frontend, async_setup_panel
+    from .programming.api import async_setup_api
+    from .programming.session import PanelSetup
+    from .programming.warning import ModeWarning
 
     await async_setup_frontend(hass)
     await async_setup_user_codes(hass)
+    async_setup_api(hass)
     # Store an instance of the "connecting" class that does the work of speaking
     # with your actual devices.
     # hass.data[DOMAIN][entry.entry_id] = hub.Hub(hass, entry.data["host"])
@@ -69,9 +75,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "Could not safely load or migrate codes. Check the encryption key and code storage."
         ) from None
     cu = JA80CentralUnit(hass, config, entry.options)
+    warning = ModeWarning(hass, entry.entry_id)
+    cu.panel_state_listener = warning.panel_state  # before the first status arrives
     try:
         await cu.initialize()
     except asyncio.TimeoutError:
+        warning.close()
         # Home Assistant tries again later, e.g. once the cable or the remote serial port is back.
         raise ConfigEntryNotReady(f"No status received from the control panel at {cu.serial_port}") from None
 
@@ -86,10 +95,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data[DOMAIN][entry.entry_id] = {
         DATA_JABLOTRON: cu,
+        DATA_PANEL_SETUP: PanelSetup(cu, on_stuck=warning.show),
+        DATA_MODE_WARNING: warning,
         DATA_OPTIONS_UPDATE_UNSUBSCRIBER: entry.add_update_listener(options_update_listener),
     }
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await async_setup_panel(hass)
     return True
 
 
@@ -100,11 +112,17 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
     # Without this, setting the entry up again (a reload) fails with "has already been setup".
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
-    options_update_unsubscriber = hass.data[DOMAIN][entry.entry_id][DATA_OPTIONS_UPDATE_UNSUBSCRIBER]
-    options_update_unsubscriber()
-    cu = hass.data[DOMAIN][entry.entry_id][DATA_JABLOTRON]
-    await cu.shutdown()
+    from .frontend import async_remove_panel
+
+    runtime = hass.data[DOMAIN][entry.entry_id]
+    runtime[DATA_OPTIONS_UPDATE_UNSUBSCRIBER]()
+    # The connection is still needed to take the panel out of maintenance mode.
+    await runtime[DATA_PANEL_SETUP].close()
+    runtime[DATA_MODE_WARNING].close()
+    await runtime[DATA_JABLOTRON].shutdown()
     hass.data[DOMAIN].pop(entry.entry_id)
+    if not any(isinstance(item, dict) and DATA_JABLOTRON in item for item in hass.data[DOMAIN].values()):
+        async_remove_panel(hass)
     return True
 
 

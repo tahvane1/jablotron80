@@ -34,12 +34,15 @@ def test_only_bundled_asset_is_served_once_for_concurrent_entries(monkeypatch):
     asyncio.run(scenario())
     hass.http.async_register_static_paths.assert_awaited_once()
     paths = hass.http.async_register_static_paths.call_args.args[0]
-    assert len(paths) == 1
-    asset = paths[0]
-    assert asset.url_path == "/jablotron80/frontend/jablotron-user-code-card.js"
-    assert Path(asset.path).is_file()
-    assert Path(asset.path).parent.name == "frontend"
-    assert asset.cache_headers is False
+    assert [asset.url_path for asset in paths] == [
+        "/jablotron80/frontend/jablotron-user-code-card.js",
+        "/jablotron80/frontend/jablotron-setup-panel.js",
+    ]
+    for asset in paths:
+        assert Path(asset.path).is_file()
+        assert Path(asset.path).parent.name == "frontend"
+        assert Path(asset.path).name == asset.url_path.rsplit("/", 1)[1]
+        assert asset.cache_headers is False
     assert hass.data[DOMAIN]["frontend_ready"] is True
 
 

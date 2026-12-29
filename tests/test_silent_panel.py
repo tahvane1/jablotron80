@@ -102,6 +102,18 @@ def test_setup_entry_asks_home_assistant_to_retry(ports, monkeypatch):
     class ConfigEntryNotReady(Exception):
         pass
 
+    warnings_closed = []
+
+    class ModeWarning:
+        def __init__(self, hass, entry_id):
+            pass
+
+        def panel_state(self, state):
+            pass
+
+        def close(self):
+            warnings_closed.append(True)
+
     async def nothing(*_):
         pass
 
@@ -114,7 +126,9 @@ def test_setup_entry_asks_home_assistant_to_retry(ports, monkeypatch):
     package = "custom_components.jablotron80"
     for name, content in {
         f"{package}.user_code_api": {"async_setup_user_codes": nothing},
-        f"{package}.frontend": {"async_setup_frontend": nothing},
+        f"{package}.frontend": {"async_setup_frontend": nothing, "async_setup_panel": nothing},
+        f"{package}.programming.api": {"async_setup_api": lambda hass: None},
+        f"{package}.programming.warning": {"ModeWarning": ModeWarning},
         f"{package}.credentials": {
             "async_prepare_entry": prepare,
             "decoded_config": lambda data, _: data,
@@ -152,6 +166,7 @@ def test_setup_entry_asks_home_assistant_to_retry(ports, monkeypatch):
     assert [port.closed for port in ports] == [True]
     assert not tasks_left and not listeners
     assert "entry" not in hass.data[DOMAIN]
+    assert warnings_closed == [True]
 
 
 @pytest.fixture
