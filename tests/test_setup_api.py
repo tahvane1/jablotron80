@@ -155,6 +155,7 @@ def test_read_returns_described_values_without_pins(api):
         "record": "20",
         "group": "Delays and alarm",
         "name": "Exit delay",
+        "about": "Time to leave after arming, before delayed detectors can cause an alarm.",
         "value": 3,
         "text": "30 s",
         "note": None,

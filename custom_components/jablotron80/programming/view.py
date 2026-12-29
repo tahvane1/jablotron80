@@ -61,6 +61,7 @@ def describe(cu: JA80CentralUnit, snapshot: PanelSnapshot) -> Dict[str, Any]:
                 "record": record,
                 "group": definition.group,
                 "name": definition.name,
+                "about": definition.about,
                 "value": value,
                 "text": None if value is None else value_text(record, value, snapshot.settings),
                 "note": _note(cu, record, value),

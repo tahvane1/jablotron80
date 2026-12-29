@@ -14,7 +14,7 @@ from custom_components.jablotron80.programming.registry import (
 def test_every_setting_of_the_manual_is_present_once():
     expected = [*range(20, 29), *range(30, 40), 65, 66, *range(680, 688), *range(690, 698)]
     assert set(SETTINGS) == {str(n) for n in expected}
-    assert all(key == item.record and item.name and item.group for key, item in SETTINGS.items())
+    assert all(key == item.record and item.name and item.group and 20 < len(item.about) < 250 for key, item in SETTINGS.items())
 
 
 @pytest.mark.parametrize(

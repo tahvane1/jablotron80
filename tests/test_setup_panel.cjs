@@ -35,9 +35,9 @@ const pause = () => new Promise(resolve => setImmediate(resolve));
 const SNAPSHOT = {
   read_at: '2026-12-29T10:00:00+00:00', wired_inputs: 14,
   settings: [
-    {record: '20', group: 'Delays and alarm', name: 'Exit delay', value: 3, text: '30 s', note: 'Told by Home Assistant.', choices: [{value: 3, text: '30 s', warning: null}, {value: 4, text: '40 s', warning: 'Careful.'}]},
-    {record: '21', group: 'Delays and alarm', name: 'Entrance delay', value: null, text: null, note: null, choices: []},
-    {record: '30', group: 'Arming', name: 'Arm without a code', value: 7, text: null, note: null, choices: []},
+    {record: '20', group: 'Delays and alarm', name: 'Exit delay', about: 'Time to <i>leave</i>.', value: 3, text: '30 s', note: 'Told by Home Assistant.', choices: [{value: 3, text: '30 s', warning: null}, {value: 4, text: '40 s', warning: 'Careful.'}]},
+    {record: '21', group: 'Delays and alarm', name: 'Entrance delay', about: '', value: null, text: null, note: null, choices: []},
+    {record: '30', group: 'Arming', name: 'Arm without a code', about: '', value: 7, text: null, note: null, choices: []},
   ],
   clock: '2026-01-02T18:44', clock_minutes_off: -519618,
   schedule_choices: [{value: 0, text: 'Nothing'}, {value: 1, text: 'Arm all'}, {value: 2, text: 'Disarm all'}],
@@ -91,8 +91,8 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   assert.equal(page.button('Read from panel').disabled, false);
 
   // values
-  assert.match(page.text(), /Delays and alarm/); assert.match(page.text(), /Exit delay 30 s 40 s +Told by Home Assistant/);
-  assert.match(page.text(), /Entrance delay Not received/); assert.match(page.text(), /Arm without a code Unknown \(7\)/);
+  assert.match(page.text(), /Delays and alarm/); assert.match(page.text(), /Exit delay Time to <i>leave<\/i>\. 30 s 40 s +Told by Home Assistant/);
+  assert.match(page.text(), /Entrance delay +Not received/); assert.match(page.text(), /Arm without a code +Unknown \(7\)/);
   page.button('Clock and schedule').click(); assert.equal(page.button('Clock and schedule').focused, true);
   assert.match(page.text(), /2026-01-02 18:44, 360 d 20 h 18 min behind/);
   page.button('Devices').click();
@@ -298,7 +298,7 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   page = await open(hass);
   assert.equal(page.button('Read from panel').disabled, true);
   busy = false; timers.filter(Boolean).at(-1)(); await pause();
-  assert.match(page.text(), /Exit delay 30 s/); assert.equal(page.button('Read from panel').disabled, false);
+  assert.match(page.text(), /Exit delay .*30 s/); assert.equal(page.button('Read from panel').disabled, false);
   assert.equal(hass.calls.every(call => call.type.endsWith('/get')), true);
 
   // no loaded panel, and failed loading can be repeated

@@ -28,7 +28,7 @@ const STYLE = `
   .scroll { overflow-x:auto; } table { border-collapse:collapse; width:100%; }
   th, td { text-align:start; vertical-align:middle; padding:8px 12px 8px 0; border-bottom:1px solid var(--divider-color); }
   th { font-weight:500; } thead th { color:var(--secondary-text-color); } .scroll input[type="text"] { width:160px; } .scroll td select { max-width:190px; }
-  .settings th { width:50%; font-weight:400; } td select { max-width:100%; }
+  .settings th { width:60%; font-weight:400; } .about { margin-top:4px; font-size:.875em; line-height:1.4; } td select { max-width:100%; }
   .note, .missing { color:var(--secondary-text-color); } .missing { font-style:italic; }
   .error { color:var(--error-color); } p { margin:12px 0 0; } pre { margin:0; white-space:pre-wrap; }
 `;
@@ -360,7 +360,7 @@ class JablotronSetupPanel extends HTMLElement {
       ...[...new Set(data.settings.map(item => item.group))].flatMap(group => [
         el('h2', {textContent: group}),
         el('table', {className: 'settings'}, el('tbody', {}, ...data.settings.filter(item => item.group === group).map(item =>
-          el('tr', {}, el('th', {scope: 'row', textContent: item.name}), el('td', {}, ...value(item)))))),
+          el('tr', {}, el('th', {scope: 'row'}, item.name, el('p', {className: 'note about', textContent: item.about})), el('td', {}, ...value(item)))))),
       ]),
       actions,
     ];

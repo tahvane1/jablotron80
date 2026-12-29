@@ -67,65 +67,268 @@ class SettingDef:
     record: str
     group: str
     name: str
+    about: str  # what the manual says, in short
     # empty when the meaning depends on other settings, see value_text()
     options: Mapping[int, str] = field(default_factory=lambda: ON_OFF)
 
 
 def _definitions():
     group = "Delays and alarm"
-    yield SettingDef("20", group, "Exit delay", {})
-    yield SettingDef("21", group, "Entrance delay", {})
     yield SettingDef(
-        "22", group, "Alarm length", {0: "10 s", **{n: f"{n} min" for n in range(1, 9)}, 9: "15 min"}
+        "20",
+        group,
+        "Exit delay",
+        "Time to leave after arming, before delayed detectors can cause an alarm.",
+        {},
     )
     yield SettingDef(
-        "65", group, "Final-door detectors", {0: "None", 1: "Addresses 1–5", 2: "Addresses 46–50"}
+        "21",
+        group,
+        "Entrance delay",
+        "Time to disarm after a delayed detector was triggered, before the alarm starts.",
+        {},
     )
-    yield SettingDef("32", group, "Alarm confirmation by a second detector")
-    yield SettingDef("691", group, "Indicate one alarm only")
+    yield SettingDef(
+        "22",
+        group,
+        "Alarm length",
+        "How long an alarm lasts, unless somebody ends it earlier. 10 s is meant for testing.",
+        {0: "10 s", **{n: f"{n} min" for n in range(1, 9)}, 9: "15 min"},
+    )
+    yield SettingDef(
+        "65",
+        group,
+        "Final-door detectors",
+        "Detectors at the door used last, e.g. of a garage. The exit delay ends 5 s after this door "
+        "closes. It counts in steps of 30 s, and so does the entrance delay that this door starts.",
+        {0: "None", 1: "Addresses 1–5", 2: "Addresses 46–50"},
+    )
+    yield SettingDef(
+        "32",
+        group,
+        "Alarm confirmation by a second detector",
+        "Fewer false alarms: an intruder alarm needs a second detector within 40 minutes. The first one "
+        "is only recorded. Fire, panic, tamper and 24-hour alarms need no confirmation.",
+    )
+    yield SettingDef(
+        "691",
+        group,
+        "Indicate one alarm only",
+        "While an intruder alarm is in progress, no further intruder alarms are reported. This limits the"
+        " number of messages.",
+    )
 
     group = "Arming"
-    yield SettingDef("30", group, "Arm without a code")
-    yield SettingDef("39", group, "Bypass must be approved with *")
-    yield SettingDef("31", group, "Show triggered detectors")
-    yield SettingDef("692", group, "Arm with the service code")
-    yield SettingDef("695", group, "Code and card", {0: "Code or card", 1: "Code and card"})
-    yield SettingDef("66", group, "System split", {0: "Unsplit", 1: "Partial arming", 2: "Split"})
+    yield SettingDef(
+        "30", group, "Arm without a code", "The keys A, B and ABC, and *1 to *4, work without a code or card."
+    )
+    yield SettingDef(
+        "39",
+        group,
+        "Bypass must be approved with *",
+        "If a detector is triggered while arming, e.g. by an open window, press * within 6 s to ignore "
+        "it. If off, it is ignored without asking. A keyfob never asks.",
+    )
+    yield SettingDef(
+        "31",
+        group,
+        "Show triggered detectors",
+        "The keypad shows that detectors are triggered, e.g. by open doors or windows. The ? key lists "
+        "them.",
+    )
+    yield SettingDef(
+        "692",
+        group,
+        "Arm with the service code",
+        "The installer can arm and disarm with the service code. Enable this only with the approval of "
+        "the owner of the master code.",
+    )
+    yield SettingDef(
+        "695",
+        group,
+        "Code and card",
+        "For users who have both a code and a card: whether one of them is enough, or both are needed, in"
+        " any order.",
+        {0: "Code or card", 1: "Code and card"},
+    )
+    yield SettingDef(
+        "66",
+        group,
+        "System split",
+        "Unsplit: everything is armed together. Partial arming: A, A and B, or everything. Split: A and B"
+        " are independent, and C is armed when both are.",
+        {0: "Unsplit", 1: "Partial arming", 2: "Split"},
+    )
 
     group = "Sounds"
-    yield SettingDef("33", group, "Exit delay beeps")
-    yield SettingDef("34", group, "Exit delay beeps, partial arming")
-    yield SettingDef("35", group, "Entrance delay beeps")
-    yield SettingDef("36", group, "Wired siren chirp when arming")
-    yield SettingDef("37", group, "Sirens sound in every audible alarm")
-    yield SettingDef("38", group, "Wireless sirens")
-    yield SettingDef("684", group, "Audible tamper alarm when disarmed")
-    yield SettingDef("693", group, "Audible panic alarm")
-    yield SettingDef("696", group, "Audible 24-hour alarm")
+    yield SettingDef(
+        "33",
+        group,
+        "Exit delay beeps",
+        "The keypad and the internal siren beep during the exit delay, faster in the last 5 s.",
+    )
+    yield SettingDef(
+        "34",
+        group,
+        "Exit delay beeps, partial arming",
+        "The same beeps when only a part is armed, e.g. with the A or B key.",
+    )
+    yield SettingDef(
+        "35",
+        group,
+        "Entrance delay beeps",
+        "The keypad and the internal siren beep during the entrance delay.",
+    )
+    yield SettingDef(
+        "36",
+        group,
+        "Wired siren chirp when arming",
+        "The siren wired to the IW terminal chirps: once for armed, twice for disarmed, three times for "
+        "disarmed after an alarm, four times if arming failed.",
+    )
+    yield SettingDef(
+        "37",
+        group,
+        "Sirens sound in every audible alarm",
+        "If off, the sirens sound only when all sections are armed, so not while somebody is at home.",
+    )
+    yield SettingDef(
+        "38",
+        group,
+        "Wireless sirens",
+        "Whether wireless sirens sound in an alarm. The wired outputs are not affected.",
+    )
+    yield SettingDef(
+        "684",
+        group,
+        "Audible tamper alarm when disarmed",
+        "If off, tampering while the system is disarmed is silent, but still recorded and reported.",
+    )
+    yield SettingDef(
+        "693", group, "Audible panic alarm", "If on, the sirens sound in a panic alarm. If off, it is silent."
+    )
+    yield SettingDef(
+        "696",
+        group,
+        "Audible 24-hour alarm",
+        'If on, the sirens sound when a detector with the reaction "24 hours" is triggered, whether the '
+        "system is armed or not.",
+    )
 
     group = "Outputs"
-    yield SettingDef("23", group, "PGX function", {})
-    yield SettingDef("24", group, "PGY function", {})
-    yield SettingDef("682", group, "PG control with *8 and *9")
-    yield SettingDef("685", group, "Record PG changes in memory")
+    yield SettingDef(
+        "23",
+        group,
+        "PGX function",
+        "What switches the output PGX. UC and AC modules receive it by radio too.",
+        {},
+    )
+    yield SettingDef(
+        "24",
+        group,
+        "PGY function",
+        "What switches the output PGY. UC and AC modules receive it by radio too.",
+        {},
+    )
+    yield SettingDef(
+        "682",
+        group,
+        "PG control with *8 and *9",
+        "*8 controls PGX and *9 controls PGY at the keypad, and so do the arrow keys. This works only if "
+        "the output is switched on and off, or has a pulse.",
+    )
+    yield SettingDef(
+        "685",
+        group,
+        "Record PG changes in memory",
+        "Switching PGX and PGY is recorded in the event memory, e.g. when they open a door.",
+    )
 
     group = "Radio"
-    yield SettingDef("26", group, "Radio interference indication")
-    yield SettingDef("27", group, "Radio supervision")
-    yield SettingDef("694", group, "Receiver sensitivity", {0: "Normal", 1: "Higher"})
+    yield SettingDef(
+        "26",
+        group,
+        "Radio interference indication",
+        "Reports a fault if the radio is jammed for more than 30 s. Leave it off where interference is "
+        "common, e.g. near a radar or TV transmitter.",
+    )
+    yield SettingDef(
+        "27",
+        group,
+        "Radio supervision",
+        "Reports a fault if the connection to a wireless device is lost. It is checked every 9 minutes.",
+    )
+    yield SettingDef(
+        "694",
+        group,
+        "Receiver sensitivity",
+        "Can extend the range of wireless devices, but only where there is no radio interference. "
+        "Otherwise it reduces the range.",
+        {0: "Normal", 1: "Higher"},
+    )
 
     group = "System"
-    yield SettingDef("25", group, "Phone numbers editable in maintenance mode")
-    yield SettingDef("28", group, "Reset jumper")
-    yield SettingDef("680", group, "Automatic summer time")
     yield SettingDef(
-        "681", group, "Permanently triggered tamper contacts", {0: "Cause a tamper alarm", 1: "Ignored"}
+        "25",
+        group,
+        "Phone numbers editable in maintenance mode",
+        "The owner of the master code can change the phone numbers for alarm messages. This needs a "
+        "communicator in the panel.",
     )
-    yield SettingDef("683", group, "Permanent status display")
-    yield SettingDef("686", group, "Engineer reset")
-    yield SettingDef("687", group, "Social alarm")
-    yield SettingDef("690", group, "Yearly inspection reminder")
-    yield SettingDef("697", group, "Service mode needs service and master code")
+    yield SettingDef(
+        "28",
+        group,
+        "Reset jumper",
+        "The jumper on the main board can reset the panel to factory settings. Without it, a forgotten "
+        "service code means sending the panel to the manufacturer.",
+    )
+    yield SettingDef(
+        "680",
+        group,
+        "Automatic summer time",
+        "The panel moves its clock one hour forward on 31 March and back on 31 October.",
+    )
+    yield SettingDef(
+        "681",
+        group,
+        "Permanently triggered tamper contacts",
+        "If ignored, only another triggered tamper contact causes an alarm. Useful during installation, "
+        "e.g. for a keypad that is not mounted yet.",
+        {0: "Cause a tamper alarm", 1: "Ignored"},
+    )
+    yield SettingDef(
+        "683",
+        group,
+        "Permanent status display",
+        "The keypad shows the status all the time. If off, it stops at most 3 minutes after arming. A "
+        "wireless keypad needs an external power supply for this.",
+    )
+    yield SettingDef(
+        "686",
+        group,
+        "Engineer reset",
+        "After a confirmed alarm the panel is blocked until the monitoring centre unlocks it. Only for "
+        "systems that are connected to one.",
+    )
+    yield SettingDef(
+        "687",
+        group,
+        "Social alarm",
+        "Detects that nobody moves. The JA-80K manual does not describe it; the name comes from the OLink"
+        " software.",
+    )
+    yield SettingDef(
+        "690",
+        group,
+        "Yearly inspection reminder",
+        "The keypad shows a reminder of the yearly inspection, 12 months after service mode was left.",
+    )
+    yield SettingDef(
+        "697",
+        group,
+        "Service mode needs service and master code",
+        "The installer cannot enter service mode alone: the master code or a user code is needed too.",
+    )
 
 
 SETTINGS = {item.record: item for item in _definitions()}
