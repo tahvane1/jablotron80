@@ -3,8 +3,8 @@
 The page **Alarm panel setup** is for administrators. It shows what is stored in the control panel:
 settings, the automatic arming schedule, devices and user codes. **The clock and the schedule can be changed too; everything else is read-only.**
 
-The meaning of the values comes from the JA-80K installation manual and has not been compared with a real panel yet.
-Compare important values with your keypad.
+The meaning of the values comes from the JA-80K installation manual and was compared with one real JA-80K.
+Other panels and firmware versions may differ, so compare important values with your keypad.
 
 ## Opening the page
 
@@ -42,6 +42,8 @@ Home Assistant is refused. The values are kept until the integration is reloaded
 ## Changing the clock and the schedule
 
 On the **Clock and schedule** tab:
+
+<img src="examples/setup_page_schedule.png" alt="Clock and schedule on the alarm panel setup page" width="700"/>
 
 - **Set to Home Assistant's time** sets the panel's clock to the nearest minute.
 - Choose an action and a time for a slot of the schedule, then press **Write schedule to panel**. The page lists old and new
@@ -82,7 +84,7 @@ The page shows only whether a user has a code or a card. PINs and card numbers n
 | The panel did not send all of its settings. | Try again. The previous values stay on the page. |
 | The panel may still be in maintenance mode. | Look at the keypad and press `#` until the normal display returns. A notification and a repair issue remind you, and disappear by themselves when the mode ends. |
 
-## Helping to confirm the values
+## If a value differs from your keypad
 
 1. Read the settings on the page.
 2. Compare each value with the keypad, OLink or your installation notes. On the **Devices** tab, compare the number of

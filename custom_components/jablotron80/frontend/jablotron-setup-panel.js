@@ -293,9 +293,7 @@ class JablotronSetupPanel extends HTMLElement {
     if (!this._loaded && this._error) bar.append(el('button', {type: 'button', textContent: 'Try again', click: () => this._load()}));
 
     this._top = el('section', {}, bar, this._status(),
-      ...(this._outcome ? [el('ul', {role: 'status'}, ...this._outcome.map(line => el('li', {textContent: line})))] : []),
-      el('p', {className: 'note', textContent:
-      'These values have not been checked against a real panel yet. Compare important ones with your keypad.'}));
+      ...(this._outcome ? [el('ul', {role: 'status'}, ...this._outcome.map(line => el('li', {textContent: line})))] : []));
     const main = el('main', {}, this._top);
     if (this._snapshot) main.append(this._content());
     const header = el('header', {},
