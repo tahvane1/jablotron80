@@ -1114,7 +1114,7 @@ class JablotronConnection:
                         # Budget exhausted without the command ever succeeding. Report the
                         # failure, otherwise anyone awaiting wait_for_confirmation() waits
                         # forever - read_settings() does exactly that, during startup.
-                        if not held_off:
+                        if not held_off and send_cmd.name != "Send keypad text":
                             LOGGER.warning(f"command {send_cmd} not confirmed")
                         send_cmd.confirm(False)
 
@@ -1157,8 +1157,8 @@ class JablotronConnection:
         # normal operation, not a fault - it must never reach WARN (otherwise the
         # log fills with ~2-3 false warnings per minute). For real commands
         # (arm/disarm, settings, esc) a missing ack on the FINAL retry IS
-        # meaningful and still escalates to WARN.
-        if retries == 0 and command_name != "Details":
+        # meaningful and still escalates to WARN. Keypads never answer a text.
+        if retries == 0 and command_name not in ("Details", "Send keypad text"):
             return logging.WARN
         return logging.INFO
 

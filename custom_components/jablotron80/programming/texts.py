@@ -1,6 +1,7 @@
 """Texts that the keypads show, stored in the control panel.
 
-The frames come from disassembling OLink and have not been seen on a real panel yet:
+The frames come from disassembling OLink. On a real JA-80K the panel ignored the requests for its texts, but the
+keypad answered E8 0D and took an EC 6g frame. The answers of a panel that stores texts were not seen yet:
 
     EC 40 0C g crc FF               request group g (0-7)
     EC 2g ii <text> [00] crc FF     one text for each position ii

@@ -226,6 +226,7 @@ def test_lost_request_is_repeated(api, monkeypatch):  # noqa: F811
 
 def test_texts_of_a_silent_panel_go_to_the_keypads(api, monkeypatch, caplog):  # noqa: F811
     monkeypatch.setattr(session, "TEXT_TIMEOUT", 0.2)
+    monkeypatch.setattr(session, "KEYPAD_QUIET", 0.1)
     panel = SimulatedPanel()
     frames = _silent(panel)
 
@@ -250,7 +251,7 @@ def test_texts_of_a_silent_panel_go_to_the_keypads(api, monkeypatch, caplog):  #
 
     _scenario(api, panel, scenario)
     assert "No keypad texts in maintenance mode" in caplog.text and "0b 12 34" in caplog.text
-    assert "No keypad texts in service mode" in caplog.text
+    assert "No keypad texts in service mode" in caplog.text and "Send keypad text not" not in caplog.text
 
 
 def test_keys_are_never_counted():

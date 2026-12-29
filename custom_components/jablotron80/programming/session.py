@@ -29,6 +29,7 @@ QUIET_TIME = 1.0
 TEXT_TIMEOUT = 3.0  # without any further text of a group
 TEXT_ANSWER_TIMEOUT = 3.0  # after writing one text
 TEXT_TRIES = 4  # as many as OLink. A frame can get lost on the bus, and repeating these changes nothing.
+KEYPAD_QUIET = 3.0  # the panel sends a burst of records after entering a mode, which texts could collide with
 KEYPAD_PAUSE = 0.3  # after sending a text to the keypads, which do not answer
 # Home Assistant gives its stop listeners 100 s.
 CLOSE_TIMEOUT = 60.0
@@ -400,6 +401,7 @@ class PanelSetup:
 
         async def send() -> None:
             answers = KeypadTexts()
+            await self._wait(self._closing.is_set, KEYPAD_QUIET)
             await self._exchange("Identify", IDENTIFY, answers, 1.0)
             abort = self._abort_check()
             for number, text in new.items():
@@ -411,7 +413,7 @@ class PanelSetup:
                     ):
                         results[str(number)] = "sent"
                         base.texts[number] = text.decode("ascii", "backslashreplace")
-            LOGGER.warning(
+            LOGGER.info(
                 f"Sent {len(new)} texts to the keypads; answers: {answers.received}, "
                 f"other records: {dict(answers.others)}, identities: {answers.identities or 'none'}"
             )
