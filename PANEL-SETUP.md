@@ -60,7 +60,9 @@ reported to a monitoring centre, so tell it first. Leaving service mode restarts
 Home Assistant knows the service code from the reading.
 
 Below a setting you see what the chosen value does. **What do the reactions and sections mean?** on the **Devices** and
-**Codes** tabs explains those, and what A, B and C mean with the system split of your panel.
+**Codes** tabs explains those, and what A, B and C mean with the system split of your panel. Where
+sections do nothing, e.g. for codes with partial arming, the page does not offer them. The reaction *PG control* has an
+output instead of a section.
 
 **Write to panel** sends the changes of all tabs together, except the schedule. Before writing, Home Assistant reads the
 panel again and stops if somebody changed one of these values at the keypad. Afterwards it reads everything back, and shows

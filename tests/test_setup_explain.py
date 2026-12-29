@@ -2,7 +2,7 @@
 
 import pytest
 
-from custom_components.jablotron80.programming.explain import reaction_help, section_line, value_explanation
+from custom_components.jablotron80.programming.explain import has_sections, reaction_help, section_line, value_explanation
 from custom_components.jablotron80.programming.registry import REACTIONS, SETTINGS, setting_choices, value_text
 
 
@@ -29,7 +29,7 @@ def test_outputs_have_their_own_keys_and_sections():
 
 @pytest.mark.parametrize("kind", ["device", "code"])
 def test_all_reactions_are_explained(kind):
-    reactions, _sections, outputs = reaction_help(kind, 0)
+    reactions, *_sections, outputs = reaction_help(kind, 0)
     assert [item["text"] for item in reactions["items"]] == list(REACTIONS.values())
     assert all(item["about"] for item in reactions["items"]) and len(outputs["items"]) == 3
 
@@ -37,19 +37,21 @@ def test_all_reactions_are_explained(kind):
 @pytest.mark.parametrize(
     "kind, split, count, text",
     [
-        ("device", 0, 0, "no effect"),
         ("device", 1, 3, "only with the key ABC"),
         ("device", 2, 3, "A and B are both armed"),
-        ("code", 0, 0, "no effect"),
-        ("code", 1, 0, "no effect"),
         ("code", 2, 3, "whole building"),
         ("device", None, 0, "not received"),
     ],
 )
 def test_sections_are_explained_for_the_split_of_this_system(kind, split, count, text):
-    line = section_line(kind, split)
-    assert line.startswith("Sections: ") and ("no effect" in line) == ("no effect" in text)
-    assert ("C: " in line) == (count == 3)
+    assert has_sections(kind, split) and section_line(kind, split).startswith("Sections: ")
     sections = reaction_help(kind, split)[1]
-    assert len(sections["items"]) == count
+    assert sections["title"] == "Section" and len(sections["items"]) == count
     assert text in sections["note"] + " ".join(item["about"] for item in sections["items"])
+
+
+@pytest.mark.parametrize("kind, split", [("device", 0), ("code", 0), ("code", 1)])
+def test_sections_without_effect_are_not_mentioned_as_a_choice(kind, split):
+    assert not has_sections(kind, split) and "have no section" in section_line(kind, split)
+    parts = reaction_help(kind, split)
+    assert len(parts) == 2 and "section" not in str(parts).lower()

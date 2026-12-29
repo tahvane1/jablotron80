@@ -319,7 +319,8 @@ class JablotronSetupPanel extends HTMLElement {
       return [`${item.name}: ${item.text} → ${choice.text}`, ...(choice.warning ? [`   ${choice.warning}`] : [])];
     }
     const section = text(value.reaction === data.pg_control ? data.outputs : data.sections, value.section);
-    return [`${this._label(key)}: ${item.reaction}, ${item.section} → ${text(data.reactions, value.reaction)}, ${section}`];
+    const used = reaction => data.has_sections[key.split(':')[0]] || reaction === data.pg_control;
+    return [`${this._label(key)}: ${[item.reaction, ...(used(item.reaction_value) ? [item.section] : [])].join(', ')} → ${[text(data.reactions, value.reaction), ...(used(value.reaction) ? [section] : [])].join(', ')}`];
   }
   _writeChanges() {
     if (this._reading || !this._changes.size) return;
@@ -382,12 +383,17 @@ class JablotronSetupPanel extends HTMLElement {
     const now = () => this._changes.get(key) || {reaction: item.reaction_value, section: item.section_value};
     const known = (choices, value, text) => choices.some(choice => choice.value === value) ? choices : [{value, text}, ...choices];
     const section = el('span', {});
-    const showSection = () => section.replaceChildren(select(`Section of ${this._label(key)}`,
+    // Where sections do nothing, there is only a choice for PG control: its output.
+    const used = data.has_sections[key.split(':')[0]];
+    const showSection = () => section.replaceChildren(!used && now().reaction !== data.pg_control ? '–' : select(`${used ? 'Section' : 'Output'} of ${this._label(key)}`,
       known(now().reaction === data.pg_control ? data.outputs : data.sections, now().section, item.section), now().section, this._reading,
       value => { this._change(key, item, {...now(), section: value}); update(); }));
     showSection();
     return [select(`Reaction of ${this._label(key)}`, known(data.reactions, item.reaction_value, item.reaction), now().reaction, this._reading,
-      value => { this._change(key, item, {...now(), reaction: value}); showSection(); update(); }), section];
+      value => {
+        // What was an output must not stay behind as a section: C is what the manual tells to use then.
+        const left = !used && now().reaction === data.pg_control && value !== data.pg_control;
+        this._change(key, item, {reaction: value, section: value === item.reaction_value ? item.section_value : left ? 3 : now().section}); showSection(); update(); }), section];
   }
   // Cells for "is it in Home Assistant" and the name
   _use(key, item, update, chosen = () => {}) {
@@ -405,7 +411,7 @@ class JablotronSetupPanel extends HTMLElement {
   }
   _help(kind, data) {
     return el('details', {open: this._helpOpen, toggle: event => { this._helpOpen = event.target.open; }},
-      el('summary', {textContent: 'What do the reactions and sections mean?'}),
+      el('summary', {textContent: `What do the reactions${data.has_sections[kind] ? ' and sections' : ''} mean?`}),
       ...data.help[kind].flatMap(part => [el('h3', {textContent: part.title}),
         ...(part.note ? [el('p', {className: 'note', textContent: part.note})] : []),
         ...(part.items.length ? [el('dl', {}, ...part.items.flatMap(item => [el('dt', {textContent: item.text}), el('dd', {textContent: item.about})]))] : [])]));
@@ -413,7 +419,7 @@ class JablotronSetupPanel extends HTMLElement {
   _hint(items, what) {
     const fresh = items.filter(item => !item.in_ha).length;
     return el('p', {className: 'note', textContent: (fresh ? `${fresh} of these ${what} ${fresh === 1 ? 'is' : 'are'} not in Home Assistant. ` : '') +
-      `Tick the ${what} that Home Assistant should have, and save that with "Save to Home Assistant". Reactions and sections are written to the panel.`});
+      `Tick the ${what} that Home Assistant should have, and save that with "Save to Home Assistant". The other columns belong to the panel: change them, then press "Write to panel".`});
   }
   _devices(data) {
     const [actions, update] = this._actions(true);
@@ -435,7 +441,7 @@ class JablotronSetupPanel extends HTMLElement {
       el('p', {className: 'note', textContent: data.section_lines.device}),
       this._help('device', data),
       ...list(data.devices.map(row), data.missing.devices, 'No devices are enrolled.',
-        ['In HA', 'Address', 'Name', 'Type', 'Model', 'Reaction', 'Section']),
+        ['In HA', 'Address', 'Name', 'Type', 'Model', 'Reaction', data.has_sections.device ? 'Section' : 'PG output']),
       actions, ...this._enrolment(data),
     ];
   }
@@ -599,7 +605,7 @@ class JablotronSetupPanel extends HTMLElement {
       this._hint(data.codes, 'codes'),
       el('p', {className: 'note', textContent: data.section_lines.code}),
       this._help('code', data),
-      ...list(data.codes.map(row), data.missing.codes, 'No user codes are set.', ['In HA', 'Position', 'Name', 'Code', 'Card', 'Reaction', 'Section']),
+      ...list(data.codes.map(row), data.missing.codes, 'No user codes are set.', ['In HA', 'Position', 'Name', 'Code', 'Card', 'Reaction', data.has_sections.code ? 'Section' : 'PG output']),
       actions, ...this._codeForm(data),
     ];
   }

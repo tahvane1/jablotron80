@@ -85,7 +85,7 @@ _REACTIONS = {
     "it causes an alarm at once. During the exit delay it causes none.",
     6: "Causes an intruder alarm at once if its section is armed.",
     7: "Arms its section. It cannot disarm.",
-    8: "Controls the output chosen under Section. A detector keeps its natural reaction too, but a keyfob cannot arm "
+    8: "Controls the output chosen next to it. A detector keeps its natural reaction too, but a keyfob cannot arm "
     "or disarm any more. " + _PG_NEEDS,
     9: "Arms and disarms its section in turn.",
 }
@@ -98,7 +98,7 @@ _CODE_REACTIONS = {
     5: "Meant for detectors. Using it can cause an intruder alarm.",
     6: "Meant for detectors. Using it can cause an intruder alarm.",
     7: "Arms its section. It cannot disarm.",
-    8: "Switches the output chosen under Section. It cannot arm or disarm any more. " + _PG_NEEDS,
+    8: "Switches the output chosen next to it. It cannot arm or disarm any more. " + _PG_NEEDS,
     9: "Arms and disarms its section in turn.",
 }
 _SECTIONS = {
@@ -120,37 +120,46 @@ _SECTIONS = {
 }
 _ALWAYS_ACTIVE = "This is only for intruder detectors. Fire, panic, tamper and 24-hour alarms work always."
 _SECTION_NOTES = {
-    ("device", 0): "This system is not split, so everything is armed together and the section has no effect.",
     ("device", 1): "This system uses partial arming. "
     + _ALWAYS_ACTIVE
     + " A keyfob in A or B arms A with one button, "
     "and A and B with the other. In C it arms everything with one button and disarms with the other.",
     ("device", 2): "This system is split. " + _ALWAYS_ACTIVE,
-    ("code", 0): "This system is not split, so every code controls all of it and the section has no effect.",
-    (
-        "code",
-        1,
-    ): "This system uses partial arming. The section of a code has no effect: every code disarms everything, "
-    "and arms everything if nothing was armed.",
     ("code", 2): "This system is split.",
 }
 _UNKNOWN_SPLIT = "The meaning depends on the system split, which was not received. Read again."
 
 
+def has_sections(kind: str, split: Optional[int]) -> bool:
+    """Whether the section of a "device" or "code" does anything. Also true while the split is unknown."""
+    return split not in ((0,) if kind == "device" else (0, 1))
+
+
 _SECTION_LINES = {
-    ("device", 0): "no effect, because this system is not split. Everything is armed together.",
-    ("device", 1): "A: armed with the keys A, B and ABC. B: armed with B and ABC. C: armed only with ABC.",
-    ("device", 2): "A and B: armed separately. C: armed only while A and B are both armed.",
-    ("code", 0): "no effect, because this system is not split. Every code controls all of it.",
-    ("code", 1): "no effect with partial arming. Every code disarms everything.",
-    ("code", 2): "A: controls only section A. B: controls only section B. C: controls the whole building.",
+    ("device", 0): "This system is not split, so devices have no section. Everything is armed together.",
+    (
+        "device",
+        1,
+    ): "Sections: A: armed with the keys A, B and ABC. B: armed with B and ABC. C: armed only with ABC.",
+    ("device", 2): "Sections: A and B: armed separately. C: armed only while A and B are both armed.",
+    ("code", 0): "This system is not split, so codes have no section. Every code controls all of it.",
+    (
+        "code",
+        1,
+    ): "This system uses partial arming, so codes have no section. Every code disarms everything, and arms everything "
+    "if nothing was armed.",
+    (
+        "code",
+        2,
+    ): "Sections: A: controls only section A. B: controls only section B. C: controls the whole building.",
 }
 
 
 def section_line(kind: str, split: Optional[int]) -> str:
     """What the sections of a "device" or "code" mean in this system, in one line."""
-    return "Sections: " + _SECTION_LINES.get(
-        (kind, split), "their meaning depends on the system split, which was not received. Read again."
+    return _SECTION_LINES.get(
+        (kind, split),
+        "Sections: their meaning depends on the system split, which was not received. Read again.",
     )
 
 
@@ -165,20 +174,24 @@ def reaction_help(kind: str, split: Optional[int]) -> List[Dict[str, Any]]:
         2: "Controls the output PGY.",
         3: "Controls both outputs.",
     }
-    return [
-        {
-            "title": "Reaction",
-            "note": None,
-            "items": items(REACTIONS, _REACTIONS if kind == "device" else _CODE_REACTIONS),
-        },
-        {
-            "title": "Section",
-            "note": _SECTION_NOTES.get((kind, split), _UNKNOWN_SPLIT),
-            "items": items(SECTIONS, _SECTIONS.get((kind, split), {})),
-        },
-        {
-            "title": "Section, with the reaction PG control",
-            "note": None,
-            "items": items(OUTPUTS, outputs),
-        },
-    ]
+    reactions = _REACTIONS if kind == "device" else _CODE_REACTIONS
+    parts = [{"title": "Reaction", "note": None, "items": items(REACTIONS, reactions)}]
+    if has_sections(kind, split):
+        parts.append(
+            {
+                "title": "Section",
+                "note": _SECTION_NOTES.get((kind, split), _UNKNOWN_SPLIT),
+                "items": items(SECTIONS, _SECTIONS.get((kind, split), {})),
+            }
+        )
+    else:
+        for item in parts[0]["items"]:
+            item["about"] = (
+                item["about"]
+                .replace("if its section is", "if the system is")
+                .replace("its section", "everything")
+            )
+    parts.append(
+        {"title": "Output, with the reaction PG control", "note": None, "items": items(OUTPUTS, outputs)}
+    )
+    return parts

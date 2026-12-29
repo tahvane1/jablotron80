@@ -42,7 +42,7 @@ const SNAPSHOT = {
   clock: '2026-01-02T18:44', clock_minutes_off: -519618,
   schedule_choices: [{value: 0, text: 'Nothing'}, {value: 1, text: 'Arm all'}, {value: 2, text: 'Disarm all'}],
   schedule: [{slot: 1, value: 0, action: 'Nothing', time: '00:00'}, {slot: 2, value: 1, action: 'Arm all', time: '22:30'}],
-  reactions: [{value: 1, text: 'Natural'}, {value: 8, text: 'PG control'}], pg_control: 8, section_lines: {device: 'Sections: for devices.', code: 'Sections: for codes.'},
+  reactions: [{value: 1, text: 'Natural'}, {value: 8, text: 'PG control'}], pg_control: 8, has_sections: {device: true, code: true}, section_lines: {device: 'Sections: for devices.', code: 'Sections: for codes.'},
   help: {device: [{title: 'Reaction', note: null, items: [{text: 'Natural', about: 'Made for it.'}]}, {title: 'Section', note: 'Not split.', items: []}], code: [{title: 'Reaction', note: 'For codes.', items: []}]},
   sections: [{value: 1, text: 'A'}, {value: 3, text: 'C'}], outputs: [{value: 1, text: 'PGX'}, {value: 3, text: 'PGX and PGY'}],
   device_types: [{value: 'keypad', text: 'Keypad'}, {value: 'other', text: 'Other'}],
@@ -190,6 +190,21 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   const help = () => page.shadowRoot.all(item => item.tag === 'details')[0];
   assert.equal(help().open, false); help().listeners.toggle({target: {open: true}});
   page.button('Codes').click(); assert.equal(help().open, true); assert.match(page.text(), /Sections: for codes\. .*For codes\./);
+
+  // sections that do nothing are not offered, only the outputs of PG control
+  page = await open(hassWith({get: get({snapshot: {...SNAPSHOT, has_sections: {device: false, code: false},
+    devices: [{...SNAPSHOT.devices[0], reaction: 'PG control', section: 'PGX', reaction_value: 8, section_value: 1}],
+    codes: [{...SNAPSHOT.codes[0], reaction: 'Natural', reaction_value: 1, section_value: 3, section: 'C'}]}})}));
+  const labelled = start => page.shadowRoot.all(item => item.attributes?.['aria-label']?.startsWith(start))[0];
+  page.button('Codes').click(); assert.match(page.text(), /PG output/); assert.match(page.text(), /What do the reactions mean/);
+  assert.equal(labelled('Section of'), undefined); assert.equal(labelled('Output of'), undefined);
+  labelled('Reaction of').listeners.change({target: {value: '8'}}); assert.equal(labelled('Output of').value, '3');
+  assert.match(page._changeText('code:7', page._changes.get('code:7'))[0], /: Natural → PG control, PGX and PGY$/);
+  labelled('Reaction of').listeners.change({target: {value: '1'}}); assert.equal(labelled('Output of'), undefined); assert.equal(page._changes.size, 0);
+  page.button('Devices').click(); assert.equal(labelled('Output of').value, '1');
+  labelled('Reaction of').listeners.change({target: {value: '1'}});
+  assert.equal(JSON.stringify(page._changes.get('device:5')), JSON.stringify({reaction: 1, section: 3}));
+  assert.match(page._changeText('device:5', page._changes.get('device:5'))[0], /: PG control, PGX → Natural$/);
 
   // the backup holds what the page shows, and loading it only fills the fields
   hass = hassWith({get: get({snapshot: {...SNAPSHOT, settings: [{...SNAPSHOT.settings[0], value: 4, text: '40 s'}, SNAPSHOT.settings[1]],
