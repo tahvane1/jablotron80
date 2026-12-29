@@ -2,6 +2,7 @@
 
 from typing import Any, Dict, Optional
 
+from ..const import CONFIGURATION_REQUIRE_CODE_TO_ARM
 from ..jablotron import JA80CentralUnit
 from .registry import REACTIONS, SCHEDULE_ACTIONS, SETTINGS, section_text, value_text
 from .snapshot import MAX_POSITION, SCHEDULE_SLOTS, CodeSetup, DeviceSetup, PanelSnapshot
@@ -20,6 +21,16 @@ def _reaction_and_section(item) -> Dict[str, Optional[str]]:
     }
 
 
+def _note(cu: JA80CentralUnit, record: str, value: Optional[int]) -> Optional[str]:
+    """What a setting means for the options of the integration."""
+    if record == "30" and value == 1 and (cu._options or {}).get(CONFIGURATION_REQUIRE_CODE_TO_ARM, True):
+        return (
+            "Home Assistant therefore does not ask for a code either, "
+            'although "Require code to arm" is ticked in the integration\'s options.'
+        )
+    return None
+
+
 def describe(cu: JA80CentralUnit, snapshot: PanelSnapshot) -> Dict[str, Any]:
     settings = []
     for record, definition in SETTINGS.items():
@@ -31,6 +42,7 @@ def describe(cu: JA80CentralUnit, snapshot: PanelSnapshot) -> Dict[str, Any]:
                 "name": definition.name,
                 "value": value,
                 "text": None if value is None else value_text(record, value, snapshot.settings),
+                "note": _note(cu, record, value),
             }
         )
 

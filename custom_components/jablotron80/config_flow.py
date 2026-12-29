@@ -16,6 +16,7 @@ from .jablotron import (
     JablotronCode,
 )
 from .const import (
+    SETUP_PANEL_PATH,
     CONFIGURATION_CODE_MODE,
     CODE_MODE_COMMON,
     CODE_MODE_PERSONAL,
@@ -303,6 +304,9 @@ class JablotronOptionsFlow(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="init",
             errors=errors,
+            description_placeholders={
+                "setup_url": f"/{SETUP_PANEL_PATH}?entry_id={self._config_entry.entry_id}"
+            },
             data_schema=vol.Schema(
                 {
                     vol.Optional(

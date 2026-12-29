@@ -65,14 +65,15 @@ function list(rows, lost, empty, headings) {
   ];
 }
 function settingValue(item) {
-  if (item.value === null) return missing();
-  return item.text === null ? `Unknown (${item.value})` : item.text;
+  if (item.value === null) return [missing()];
+  return [item.text === null ? `Unknown (${item.value})` : item.text,
+    ...(item.note ? [el('p', {className: 'note', textContent: item.note})] : [])];
 }
 const TABS = {
   Settings: data => [...new Set(data.settings.map(item => item.group))].flatMap(group => [
     el('h2', {textContent: group}),
     el('table', {className: 'settings'}, el('tbody', {}, ...data.settings.filter(item => item.group === group).map(item =>
-      el('tr', {}, el('th', {scope: 'row', textContent: item.name}), el('td', {}, settingValue(item)))))),
+      el('tr', {}, el('th', {scope: 'row', textContent: item.name}), el('td', {}, ...settingValue(item)))))),
   ]),
   Schedule: data => list(
     data.schedule.map(item => [String(item.slot), orMissing(item.action), item.time]),
@@ -96,7 +97,9 @@ class JablotronSetupPanel extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({mode: 'open'});
-    this._panels = []; this._entry = null; this._snapshot = null; this._tab = 'Settings';
+    // the options of an installation link to the page of that installation
+    this._entry = new URLSearchParams(window.location.search).get('entry_id');
+    this._panels = []; this._snapshot = null; this._tab = 'Settings';
     this._reading = false; this._loaded = false; this._error = null;
     this._revision = 0;  // answers for an earlier selection are ignored
     this._timer = null;
@@ -105,10 +108,6 @@ class JablotronSetupPanel extends HTMLElement {
     const first = !this._hass;
     this._hass = hass;
     if (first) { this._render(); this._load(); }
-  }
-  set narrow(narrow) {
-    if (this._narrow === narrow) return;
-    this._narrow = narrow; this._render();
   }
   connectedCallback() { if (this._hass && this._reading) this._load(); }
   disconnectedCallback() { clearTimeout(this._timer); }
@@ -153,7 +152,6 @@ class JablotronSetupPanel extends HTMLElement {
     this._entry = entry; this._snapshot = null; this._reading = false; this._error = null; this._loaded = false;
     this._render(); this._load();
   }
-  _toggleMenu() { this.dispatchEvent(new CustomEvent('hass-toggle-menu', {bubbles: true, composed: true})); }
 
   _status() {
     if (this._error) return el('p', {className: 'error', role: 'alert', textContent: this._error});
@@ -192,9 +190,9 @@ class JablotronSetupPanel extends HTMLElement {
     const main = el('main', {}, el('section', {}, bar, this._status(), el('p', {className: 'note', textContent:
       'These values have not been checked against a real panel yet. Compare important ones with your keypad.'})));
     if (this._snapshot) main.append(this._content());
-    const header = el('header', {});
-    if (this._narrow) header.append(el('button', {type: 'button', 'aria-label': 'Menu', textContent: '☰', click: () => this._toggleMenu()}));
-    header.append(el('h1', {textContent: 'Jablotron 80 setup'}));
+    const header = el('header', {},
+      el('button', {type: 'button', 'aria-label': 'Back', textContent: '←', click: () => window.history.back()}),
+      el('h1', {textContent: 'Alarm panel setup'}));
     this.shadowRoot.replaceChildren(el('style', {textContent: STYLE}), header, main);
   }
 }

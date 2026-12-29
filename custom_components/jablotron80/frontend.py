@@ -5,12 +5,11 @@ from pathlib import Path
 
 from homeassistant.components.http import StaticPathConfig
 
-from .const import DOMAIN, NAME
+from .const import DOMAIN, SETUP_PANEL_PATH
 
 BASE_URL = "/jablotron80/frontend"
 RESOURCE_URL = f"{BASE_URL}/jablotron-user-code-card.js"
 SETUP_PANEL_URL = f"{BASE_URL}/jablotron-setup-panel.js"
-SETUP_PANEL_PATH = "jablotron80-setup"
 _DATA_LOCK = "frontend_setup_lock"
 _DATA_READY = "frontend_ready"
 _DATA_PANEL_READY = "setup_panel_ready"
@@ -38,7 +37,11 @@ async def async_setup_frontend(hass):
 
 
 async def async_setup_panel(hass):
-    """Show the setup page in the sidebar of administrators."""
+    """Offer the setup page to administrators.
+
+    It has no sidebar entry: the control panel's device and the integration's options open it. Don't pass
+    config_panel_domain, or the page replaces the options.
+    """
     from homeassistant.components.panel_custom import async_register_panel
     from homeassistant.loader import async_get_integration
 
@@ -52,8 +55,6 @@ async def async_setup_panel(hass):
             hass,
             frontend_url_path=SETUP_PANEL_PATH,
             webcomponent_name="jablotron-setup-panel",
-            sidebar_title=NAME,
-            sidebar_icon="mdi:shield-edit",
             # The version makes browsers load the new file after an update.
             module_url=f"{SETUP_PANEL_URL}?v={integration.version}",
             embed_iframe=False,

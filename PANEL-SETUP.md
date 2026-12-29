@@ -1,17 +1,26 @@
-# Jablotron 80 setup page
+# Alarm panel setup
 
-Administrators find the page **Jablotron 80** in the Home Assistant sidebar. It shows what is stored in the control panel:
+The page **Alarm panel setup** is for administrators. It shows what is stored in the control panel:
 settings, the automatic arming schedule, devices and user codes. **It only reads. Nothing can be changed yet.**
 
 The meaning of the values comes from the JA-80K installation manual and has not been compared with a real panel yet.
 Compare important values with your keypad.
 
-With several installations there is still one page, with a list to choose from. Installations with the same name show their
-serial port too. To give them better names, rename them under **Settings > Devices & services > Jablotron 80**.
+## Opening the page
 
-<img src="examples/setup_page_settings.png" alt="Settings on the Jablotron 80 setup page" width="700"/>
+Go to **Settings > Devices & services > Jablotron 80**, then either:
 
-<img src="examples/setup_page_devices.png" alt="Devices on the Jablotron 80 setup page" width="700"/>
+- open the device **JA-80K** and press **Visit** (Home Assistant chooses this word), or
+- press the gear of the installation and follow the link **Alarm panel setup** at the top of the options.
+
+<img src="examples/setup_page_device.png" alt="The Visit button on the page of the JA-80K device" width="700"/>
+
+With several installations the gear opens the page of its own installation. **Visit** opens the first one, and a list on the
+page lets you choose another. Installations with the same name show their serial port too. To give them better names, rename them under **Settings > Devices & services > Jablotron 80**.
+
+<img src="examples/setup_page_settings.png" alt="Settings on the alarm panel setup page" width="700"/>
+
+<img src="examples/setup_page_devices.png" alt="Devices on the alarm panel setup page" width="700"/>
 
 The names and values in the pictures are made up.
 

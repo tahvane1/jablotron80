@@ -18,6 +18,7 @@ from custom_components.jablotron80.const import (
     DATA_PANEL_SETUP,
     DOMAIN,
 )
+from custom_components.jablotron80.jablotronHA import JablotronEntity
 from custom_components.jablotron80.programming.registry import SETTINGS
 from custom_components.jablotron80.programming.session import PanelSetup, SetupError
 from custom_components.jablotron80.programming.view import describe
@@ -140,6 +141,7 @@ def test_read_returns_described_values_without_pins(api):
         "name": "Exit delay",
         "value": 3,
         "text": "30 s",
+        "note": None,
     }
     assert snapshot["wired_inputs"] == 4
     assert snapshot["schedule"] == [{"slot": 2, "action": "Arm all", "time": "22:30"}]
@@ -158,6 +160,29 @@ def test_not_received_is_null_and_unknown_keeps_its_number():
     assert values["30"] == (7, None) and values["20"] == (None, None)
     assert described["wired_inputs"] is None and described["read_at"] is None
     assert described["devices"][0]["reaction"] == "Unknown (11)" and described["devices"][0]["section"] == "Unknown (7)"
+
+
+def test_arming_without_a_code_explains_the_option_it_overrides():
+    unit = build_unit()
+
+    def note(value):
+        described = describe(unit, fed(rec(0xE6, 3, 0, value)))
+        assert not any(item["note"] for item in described["settings"] if item["record"] != "30")
+        return next(item["note"] for item in described["settings"] if item["record"] == "30")
+
+    for options in (None, {}, {"require_code_to_arm": True}):
+        unit._options = options
+        assert "Require code to arm" in note(1)
+        assert note(0) is None
+    unit._options = {"require_code_to_arm": False}
+    assert note(1) is None
+
+
+def test_only_the_control_panel_device_opens_the_page():
+    unit = build_unit()
+    panel = JablotronEntity(unit, unit.central_device).device_info
+    assert panel["configuration_url"] == "homeassistant://jablotron80-setup"
+    assert "configuration_url" not in JablotronEntity(unit, unit.get_device(5)).device_info
 
 
 def _without(*prefixes):
@@ -253,7 +278,8 @@ def test_page_registered_once_and_removed_once(frontend):
     options = frontend.register.await_args.kwargs
     assert options["require_admin"] is True and options["embed_iframe"] is False
     assert options["frontend_url_path"] == "jablotron80-setup"
-    assert options["sidebar_title"] == "Jablotron 80"
+    assert "sidebar_title" not in options, "opened from the device and from the options, not from the sidebar"
+    assert "config_panel_domain" not in options, "this would replace the integration's options"
     assert options["webcomponent_name"] == "jablotron-setup-panel"
     assert options["module_url"] == "/jablotron80/frontend/jablotron-setup-panel.js?v=1.2"
 

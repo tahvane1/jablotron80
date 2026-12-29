@@ -460,10 +460,10 @@ With automatic queries disabled:
 Use this setting for alarm status and control when continuous detector monitoring
 is not needed. This change does not alter the panel's own detector or alarm operation.
 
-### Jablotron 80 setup page
+### Alarm panel setup
 
-Administrators can read the settings, schedule, devices and user codes stored in the control panel on the page
-**Jablotron 80** in the sidebar. See [PANEL-SETUP.md](PANEL-SETUP.md).
+Administrators can read the settings, schedule, devices and user codes stored in the control panel: open the device
+**JA-80K** and press **Visit**, or follow the link at the top of the integration's options. See [PANEL-SETUP.md](PANEL-SETUP.md).
 
 ### Account-scoped disarm codes
 

@@ -21,20 +21,21 @@ class Node {
 function text(value) { const node = new Node('#text'); node.textContent = value; return node; }
 
 const classes = new Map(), timers = [];
-let confirmed = true, questions = [];
+let confirmed = true, questions = [], backs = 0;
+const location = {search: ''};
 vm.runInNewContext(fs.readFileSync('custom_components/jablotron80/frontend/jablotron-setup-panel.js', 'utf8'), {
   HTMLElement: class extends Node { constructor() { super('host'); } },
   customElements: {get: name => classes.get(name), define: (name, cls) => classes.set(name, cls)},
   document: {createElement: tag => new Node(tag)},
-  window: {confirm: question => { questions.push(question); return confirmed; }},
+  window: {confirm: question => { questions.push(question); return confirmed; }, location, history: {back: () => { backs++; }}},
   setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout: id => { timers[id - 1] = null; },
-  CustomEvent: class { constructor(type) { this.type = type; } }, Date, Intl,
+  CustomEvent: class { constructor(type) { this.type = type; } }, Date, Intl, URLSearchParams,
 });
 const pause = () => new Promise(resolve => setImmediate(resolve));
 const SNAPSHOT = {
   read_at: '2026-12-29T10:00:00+00:00', wired_inputs: 14,
   settings: [
-    {record: '20', group: 'Delays and alarm', name: 'Exit delay', value: 3, text: '30 s'},
+    {record: '20', group: 'Delays and alarm', name: 'Exit delay', value: 3, text: '30 s', note: 'Told by Home Assistant.'},
     {record: '21', group: 'Delays and alarm', name: 'Entrance delay', value: null, text: null},
     {record: '30', group: 'Arming', name: 'Arm without a code', value: 7, text: null},
   ],
@@ -63,7 +64,7 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   for (let i = 0; i < 10; i++) page.hass = {...hass, states: {}};
   await pause();
   assert.equal(hass.calls.length, 1);
-  assert.match(page.text(), /Jablotron 80 setup/);
+  assert.match(page.text(), /Alarm panel setup/);
   assert.match(page.text(), /Nothing has been read yet/);
   assert.equal(page.button('Schedule'), undefined);
   assert.equal(page.shadowRoot.all(node => node.tag === 'select').length, 0, 'one panel needs no selector');
@@ -85,7 +86,7 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   assert.equal(page.button('Read from panel').disabled, false);
 
   // values
-  assert.match(page.text(), /Delays and alarm/); assert.match(page.text(), /Exit delay 30 s/);
+  assert.match(page.text(), /Delays and alarm/); assert.match(page.text(), /Exit delay 30 s +Told by Home Assistant/);
   assert.match(page.text(), /Entrance delay Not received/); assert.match(page.text(), /Arm without a code Unknown \(7\)/);
   assert.match(page.text(), /have not been checked against a real panel/);
   page.button('Schedule').click(); assert.match(page.text(), /Arm all 22:30/); assert.equal(page.button('Schedule').focused, true);
@@ -152,8 +153,12 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   fail = false; page.button('Try again').click(); await pause();
   assert.match(page.text(), /Nothing has been read yet/); assert.equal(page.button('Try again'), undefined);
 
-  // phones: the page has to offer the menu itself
-  page.narrow = true; page.button('☰').click();
-  assert.deepEqual(page.events, ['hass-toggle-menu']);
+  // it is not in the sidebar, so it leads back to where it was opened
+  page.button('←').click(); assert.equal(backs, 1);
+
+  // the options of one installation open the page of that installation
+  location.search = '?entry_id=b';
+  hass = hassWith({get: get()}); page = await open(hass);
+  assert.equal(hass.calls[0].entry_id, 'b');
   console.log('setup panel: ok');
 })().catch(error => { console.error(error); process.exit(1); });

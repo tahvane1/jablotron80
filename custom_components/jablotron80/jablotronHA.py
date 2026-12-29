@@ -3,6 +3,7 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.typing import StateType
 from typing import Any, Dict, List, Optional, Union
 from .const import (
+    SETUP_PANEL_PATH,
     DATA_JABLOTRON,
     DOMAIN,
     NAME,
@@ -53,6 +54,8 @@ class JablotronEntity(Entity):
             "name": name,
             # no "via_device": it pointed at a device that is never registered, which HA 2026.12 rejects
         }
+        if self._object.device_id == 0:
+            info["configuration_url"] = f"homeassistant://{SETUP_PANEL_PATH}"
         if hasattr(self._object, "model") and not self._object.model is None:
             info["model"] = self._object.model
         if hasattr(self._object, "manufacturer") and not self._object.manufacturer is None:
