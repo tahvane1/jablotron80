@@ -10,6 +10,7 @@ from homeassistant.components.http import HomeAssistantView
 from homeassistant.util import dt as dt_util
 
 from ..const import (
+    CONFIGURATION_KEYPAD_TEXTS,
     CONFIGURATION_SERIAL_PORT,
     DATA_JABLOTRON,
     DATA_KEEP_PANEL,
@@ -112,9 +113,9 @@ async def ws_get(hass, connection, msg):
 @websocket_api.async_response
 async def ws_read(hass, connection, msg):
     async def read(runtime):
-        await runtime[DATA_PANEL_SETUP].read()
+        await runtime[DATA_PANEL_SETUP].read(with_texts=True)
         await _remember(hass, runtime, msg["entry_id"])
-        return {"snapshot": _snapshot(runtime)}
+        return {"snapshot": _snapshot(runtime), "texts": _texts(runtime)}
 
     await _run(hass, connection, msg, read)
 
@@ -143,12 +144,22 @@ async def _run(hass, connection, msg, work):
 async def _remember(hass, runtime, entry_id: str) -> None:
     """Store what was read, so that it is still known after a restart."""
     cu, snapshot = runtime[DATA_JABLOTRON], runtime[DATA_PANEL_SETUP].snapshot
+    sent_texts = runtime[DATA_PANEL_SETUP].sent_texts
     entry = hass.config_entries.async_get_entry(entry_id)
     if snapshot is not None and entry is not None:
         try:
-            await store_config(hass, entry, lambda data: refreshed_config(cu, snapshot, data))
+            await store_config(
+                hass, entry, lambda data: _with_sent_texts(refreshed_config(cu, snapshot, data), sent_texts)
+            )
         except (CredentialError, OSError):
             LOGGER.warning("Could not store the panel's settings; check the encryption key")
+
+
+def _with_sent_texts(config, sent_texts):
+    config.pop(CONFIGURATION_KEYPAD_TEXTS, None)
+    if sent_texts is not None:
+        config[CONFIGURATION_KEYPAD_TEXTS] = {str(number): text for number, text in sent_texts.items()}
+    return config
 
 
 async def _applied(hass, runtime, entry_id: str, applied: ApplyResult):
@@ -184,7 +195,10 @@ async def ws_set_clock(hass, connection, msg):
 @websocket_api.async_response
 async def ws_read_texts(hass, connection, msg):
     async def read_texts(runtime):
-        await runtime[DATA_PANEL_SETUP].read_texts()
+        try:
+            await runtime[DATA_PANEL_SETUP].read_texts()
+        finally:
+            await _remember(hass, runtime, msg["entry_id"])
         return {"texts": _texts(runtime)}
 
     await _run(hass, connection, msg, read_texts)
@@ -212,7 +226,7 @@ async def ws_set_texts(hass, connection, msg):
     async def set_texts(runtime):
         new = {item["id"]: item["text"] for item in msg["texts"]}
         applied = await runtime[DATA_PANEL_SETUP].write_texts(new, msg["read_at"])
-        return {**_answer(runtime, applied), "texts": _texts(runtime)}
+        return {**await _applied(hass, runtime, msg["entry_id"], applied), "texts": _texts(runtime)}
 
     await _run(hass, connection, msg, set_texts)
 
@@ -381,10 +395,8 @@ async def ws_choose(hass, connection, msg):
         if not loaded or not isinstance(data.get(entry_id), dict):
             raise SetupError("reload_failed")
         # It is a new object since the reload, and the panel itself was not changed.
-        data[entry_id][DATA_PANEL_SETUP].snapshot, data[entry_id][DATA_PANEL_SETUP].texts = (
-            snapshot,
-            setup.texts,
-        )
+        new = data[entry_id][DATA_PANEL_SETUP]
+        new.snapshot, new.texts, new.sent_texts = snapshot, setup.texts, setup.sent_texts
         return _answer(data[entry_id], ApplyResult({"choice": "saved"}))
 
     await _run(hass, connection, msg, choose)

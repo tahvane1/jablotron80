@@ -167,7 +167,7 @@ class JablotronSetupPanel extends HTMLElement {
     try {
       const answer = await this._hass.callWS({type: 'jablotron80/setup/read', entry_id: this._entry});
       if (revision !== this._revision) return;
-      this._snapshot = answer.snapshot; this._reading = false; this._dropEqualEdits();
+      this._snapshot = answer.snapshot; this._texts = answer.texts; this._reading = false; this._dropEqualEdits();
     } catch (error) {
       if (revision !== this._revision) return;
       this._fail(error);
@@ -508,13 +508,20 @@ class JablotronSetupPanel extends HTMLElement {
     if (bad.length) { this._complain(`A text must not be empty, and can have only letters, digits and common signs: ${bad.join(', ')}.`); return; }
     const long = this._texts.texts.filter(item => (this._textEdits.get(item.id) ?? '').trimEnd().normalize('NFC').length > this._longestText(item)).map(item => item.id);
     if (long.length) { this._complain(`These texts are too long; ${this._texts.max_length} characters are possible: ${long.join(', ')}.`); return; }
-    if (!window.confirm(`${edits.map(([id, text]) => old.get(id) ? `${id}: ${old.get(id)} → ${text}` : `${id}: ${text}`).join('\n')}\n\n${this._texts.blind ? 'Open the covers of all keypads first. Nobody confirms these texts, so check them at the keypads afterwards.' : 'This is new and was not tried on many panels: texts can get lost.'}\n\n${SERVICE_QUESTION}`)) return;
+    if (!window.confirm(`${edits.map(([id, text]) => old.get(id) && old.get(id) !== text ? `${id}: ${old.get(id)} → ${text}` : `${id}: ${text}`).join('\n')}\n\n${this._texts.blind ? 'Open the covers of all keypads first. Nobody confirms these texts, so check them at the keypads afterwards.' : 'This is new and was not tried on many panels: texts can get lost.'}\n\n${SERVICE_QUESTION}`)) return;
     this._write({type: 'jablotron80/setup/set_texts', read_at: this._texts.read_at, texts: edits.map(([id, text]) => ({id, text}))}, id => `Text ${id}`);
+  }
+  // For a new keypad, or one that was asleep. The panel cannot tell what the keypads have.
+  _sendAllTexts() {
+    for (const item of this._texts.texts) if (item.text && !this._textEdits.has(item.id)) this._textEdits.set(item.id, item.text);
+    this._writeTexts();
+    if (!this._reading) { this._dropEqualEdits(); this._render(); }  // not sent
   }
   _keypadTexts() {
     const names = ['Devices', '', 'Panel, service code and communicator', 'Users', 'Status', 'Events and outputs', 'SMS', 'Display'];
     const texts = this._texts?.texts || [], groups = [...new Set(texts.map(item => Math.floor(item.id / 100)))];
     const write = el('button', {type: 'button', className: 'primary', click: () => this._writeTexts()});
+    const read = el('button', {type: 'button', textContent: this._texts?.blind ? 'Ask the panel again' : 'Read keypad texts', disabled: this._reading, click: () => this._readTexts()});
     const update = () => {
       write.textContent = `${this._texts?.blind ? 'Send' : 'Write'} ${this._textEdits.size > 1 ? `${this._textEdits.size} ` : ''}texts to ${this._texts?.blind ? 'keypads' : 'panel'}`;
       write.disabled = this._reading || !this._textEdits.size;
@@ -526,14 +533,16 @@ class JablotronSetupPanel extends HTMLElement {
       return [item.about ? el('span', {}, String(item.id), el('div', {className: 'note about', textContent: item.about})) : String(item.id), field, ...([0, 3].includes(Math.floor(item.id / 100)) ? [this._nameOfText(item.id) ?? '–'] : [])];
     };
     return [
-      ...(this._texts?.blind ? [el('p', {textContent: 'The panel did not send its texts. Perhaps they are stored only in the keypads, and those cannot be read. ' +
-        'You can still send new texts to the keypads: open their covers so that they are awake, fill in only what you want to change, and write it. ' +
+      ...(this._texts?.blind ? [el('p', {textContent: 'This panel does not send the keypad texts. They are probably only in the keypads, which cannot be read. ' +
+        'So the fields show what was sent from here before; an empty field does not mean that the keypad has no text. ' +
+        'Open the covers of the keypads so that they are awake, fill in what you want to change, and send it. ' +
         'The keypads do not confirm it, so check the texts there.'})] : [
       el('p', {className: 'note', textContent: 'The texts that the keypads show, as stored in the panel. This is new: please check whether they match your keypad.'}),
       el('p', {className: 'note', textContent: 'A keypad copies the texts while the panel sends them, and only when it is awake: open its cover, then press "Read keypad texts". Do this after changing texts too.'})]),
-      el('div', {className: 'bar below'}, el('button', {type: 'button', textContent: 'Read keypad texts', disabled: this._reading, click: () => this._readTexts()}),
+      el('div', {className: 'bar below'}, ...(this._texts?.blind ? [] : [read]),
         ...(texts.some(item => this._nameOfText(item.id) !== undefined) ? [el('button', {type: 'button', textContent: 'Use the names of Home Assistant', disabled: this._reading, click: () => this._takeNames()})] : []),
-        ...(texts.length ? [write] : [])),
+        ...(texts.length ? [write] : []),
+        ...(this._texts?.blind ? [...(texts.some(item => item.text) ? [el('button', {type: 'button', textContent: 'Send all again', disabled: this._reading, click: () => this._sendAllTexts()})] : []), read] : [])),
       ...(this._texts?.missing.length ? [el('p', {className: 'error', textContent: `Not received completely: ${this._texts.missing.map(group => names[group] || `Group ${group}`).join('; ')}.`})] : []),
       ...groups.flatMap(group => [el('h2', {textContent: names[group] || `Group ${group}`}),
         table(['Number', 'Text', ...([0, 3].includes(group) ? ['In Home Assistant'] : [])], texts.filter(item => Math.floor(item.id / 100) === group).map(row))]),

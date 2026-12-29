@@ -282,6 +282,96 @@ def test_texts_of_a_silent_panel_go_to_the_keypads(api, monkeypatch, caplog):  #
     assert "No keypad texts in service mode" in caplog.text and "Send keypad text not" not in caplog.text
 
 
+async def _read_page(t, api):  # noqa: F811
+    connection = Connection()
+    await api.ws_read(t.hass, connection, {"id": 1, "type": "x", "entry_id": "a"})
+    assert connection.error is None and connection.result["snapshot"]["settings"]
+    return connection.result["texts"]
+
+
+@pytest.fixture
+def stored(api, monkeypatch):  # noqa: F811
+    """The data of the entry."""
+    data = {"password": "1234"}
+
+    async def store_config(hass, entry, change):
+        new = change(dict(data))
+        data.clear()
+        data.update(new)
+
+    monkeypatch.setattr(api, "store_config", store_config)
+    return data
+
+
+def _with_entry(t):
+    t.hass.config_entries.async_get_entry = lambda entry_id: object()
+
+
+def test_first_reading_finds_out_that_the_panel_is_silent(api, stored, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(session, "TEXT_TIMEOUT", 0.1)
+    monkeypatch.setattr(session, "KEYPAD_QUIET", 0.1)
+    panel = SimulatedPanel()
+    frames = _silent(panel)
+
+    async def scenario(t):
+        _with_entry(t)
+        texts = await _read_page(t, api)
+        assert texts["blind"] and all(item["text"] == "" for item in texts["texts"])
+        assert stored["keypad_texts"] == {} and SERVICE_KEYS[2] not in panel.writes[:3], "without service mode"
+        await _write(t, api, texts["read_at"], {720: "ДОМ"})
+        assert stored["keypad_texts"] == {"720": "ДОМ"}
+
+        # after a restart
+        t.setup.texts, t.setup.snapshot = None, None
+        frames.clear()
+        texts = await _read_page(t, api)
+        assert frames == [], "not asked again"
+        assert {item["id"]: item["text"] for item in texts["texts"]}[720] == "ДОМ"
+
+        # the panel answers after all
+        del panel.write
+        answer = Connection()
+        await api.ws_read_texts(t.hass, answer, {"id": 1, "type": "x", "entry_id": "a"})
+        assert not answer.result["texts"]["blind"] and "keypad_texts" not in stored
+
+    _scenario(api, panel, scenario)
+
+
+def test_first_reading_brings_the_texts_of_the_panel(api, stored):  # noqa: F811
+    panel = SimulatedPanel()
+
+    async def scenario(t):
+        _with_entry(t)
+        texts = await _read_page(t, api)
+        assert {item["id"]: item["text"] for item in texts["texts"]}[1] == "KITCHEN" and not texts["blind"]
+        assert panel.writes.count(0xEC) == 8 and "keypad_texts" not in stored
+        await _read_page(t, api)
+        assert panel.writes.count(0xEC) == 8, "only the first time"
+
+    _scenario(api, panel, scenario)
+
+
+def test_leaving_the_mode_at_a_keypad_does_not_make_the_panel_silent(api, stored, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(session, "TEXT_TIMEOUT", 0.1)
+    monkeypatch.setattr(session, "LEAVE_TIMEOUT", 0.3)
+    panel = SimulatedPanel()
+    _silent(panel)
+    silent = panel.write
+
+    def write(data):
+        silent(data)
+        if len(data) > 1:
+            panel.state = DISARMED
+
+    panel.write = write
+
+    async def scenario(t):
+        _with_entry(t)
+        assert await _read_page(t, api) is None and "keypad_texts" not in stored
+
+    _scenario(api, panel, scenario)
+
+
 def test_keys_are_never_counted():
     texts = KeypadTexts()
     for record in (b"\x81\xff", b"\xa1\xff", b""):

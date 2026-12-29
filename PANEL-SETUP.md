@@ -108,7 +108,8 @@ devices are not restored.
 
 ## Keypad texts
 
-The **Keypad texts** tab reads the texts that the panel stores for its keypads. This works only with a serial cable (JA-80T).
+The **Keypad texts** tab shows the texts of the keypads. This works only with a serial cable (JA-80T). The first
+**Read from panel** also asks the panel for these texts; **Read keypad texts** asks for them again.
 It is experimental: the format comes from analysing OLink, so please check the texts against your keypad.
 
 <img src="examples/setup_page_texts.png" alt="Keypad texts on the alarm panel setup page" width="700"/>
@@ -128,11 +129,16 @@ devices and users that Home Assistant has, in capital letters. Latin letters los
 
 Not every panel stores the keypad texts. This was tried with a JA-80K: it did not send any, and sending new ones to the
 keypad worked. According to the JA-80K manual they are only in the keypads, which cannot be read.
-Home Assistant asks several times, also in service mode. If nothing comes, the tab shows empty fields instead:
+Home Assistant finds this out at the first **Read from panel**, which then takes some seconds longer, and remembers it. The
+fields then show what was sent from Home Assistant before, also after a restart. An empty field does not mean that the keypad
+has no text, and a text that was changed at the keypad is not known. To change texts:
 
 1. Open the covers of all keypads, so that they are awake. A wireless keypad has to be connected to the bus cable.
 2. Fill in only the texts that you want to change, and press **Send texts to keypads**.
 3. Check the texts at the keypads. They do not confirm anything, so the page can only say **sent**.
+
+**Send all again** sends all of these texts once more, for example to a new keypad. **Ask the panel again** repeats the question,
+also in service mode, in case the panel stores the texts after all.
 
 If the panel does not answer, the log has a line with the kinds of the panel's answers and its version. Add it if you report a problem; it contains no
 codes.

@@ -11,6 +11,7 @@ from homeassistant.helpers import device_registry as dr, config_validation as cv
 
 # from . import hub
 from .const import (
+    CONFIGURATION_KEYPAD_TEXTS,
     DOMAIN,
     DATA_JABLOTRON,
     DATA_OPTIONS_UPDATE_UNSUBSCRIBER,
@@ -83,6 +84,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         raise ConfigEntryNotReady(f"No status received from the control panel at {cu.serial_port}") from None
 
     setup = PanelSetup(cu, on_stuck=warning.show)
+    sent_texts = config.get(CONFIGURATION_KEYPAD_TEXTS)
+    if sent_texts is not None:
+        setup.sent_texts = {int(number): text for number, text in sent_texts.items()}
     cu.before_stop = setup.close
 
     device_registry = dr.async_get(hass)

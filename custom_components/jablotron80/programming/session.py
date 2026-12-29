@@ -125,18 +125,26 @@ class PanelSetup:
         self._interrupted = False  # by somebody at a keypad
         self.snapshot: Optional[PanelSnapshot] = None
         self.texts: Optional[KeypadTexts] = None
+        # What was sent to the keypads, if the panel does not store their texts. None: it does, or it was not asked yet.
+        self.sent_texts: Optional[Dict[int, str]] = None
 
     @property
     def busy(self) -> bool:
         return self._task is not None and not self._task.done()
 
-    async def read(self) -> PanelSnapshot:
-        """Read all settings. Concurrent callers share one read, and it goes on when a caller goes away."""
+    async def read(self, with_texts: bool = False) -> PanelSnapshot:
+        """Read all settings. Concurrent callers share one read, and it goes on when a caller goes away.
+
+        ``with_texts``: also read the texts of the keypads, if they were not read yet.
+        """
         # Another caller's changes end with a reading too, but their result is not a snapshot.
         if self.busy and self._applying:
             raise SetupError("busy")
         if not self.busy:
-            self._start(self._session(self._read_settings), applying=False)
+            self._start(
+                self._session(self._read_settings_and_texts if with_texts else self._read_settings),
+                applying=False,
+            )
         return await asyncio.shield(self._task)
 
     async def set_clock(self, now: Callable[[], datetime]) -> ApplyResult:
@@ -209,6 +217,21 @@ class PanelSetup:
         if code == self._cu._master_code or any(code in (item.code1, item.code2) for item in others):
             raise SetupError("code_in_use")
 
+    async def _read_settings_and_texts(self) -> PanelSnapshot:
+        snapshot = await self._read_settings()
+        if self._closing.is_set() or not isinstance(self._cu._connection, JablotronConnectionSerial):
+            return snapshot
+        if self.sent_texts is None and self.texts is None:
+            try:
+                self.texts = await self._read_texts(GROUPS)
+            except SetupError:
+                # The settings are fine. If somebody left the mode at a keypad, this tells nothing about the panel.
+                if self._in_mode() and not self._closing.is_set():
+                    self.sent_texts = {}
+        if self.sent_texts is not None:
+            self.texts = self._unread_texts()  # there may be new devices
+        return snapshot
+
     async def read_texts(self) -> KeypadTexts:
         self._check_texts_possible()
 
@@ -231,19 +254,23 @@ class PanelSetup:
                 if second.code == "still_in_mode":
                     raise
                 if self.texts is None or self.texts.blind:
+                    self.sent_texts = self.sent_texts or {}
                     self.texts = self._unread_texts()
                 raise err from None
+        self.sent_texts = None
         return self.texts
 
     def _unread_texts(self) -> KeypadTexts:
-        """Fields for the texts of a panel that does not send them."""
+        """Fields for the texts of a panel that does not send them, with what was sent to the keypads."""
         texts = KeypadTexts()
         texts.blind = True
         snapshot = self.snapshot
         codes = snapshot.codes.items() if snapshot is not None else ()
         users = [n for n, item in codes if n and (item.has_code or item.has_card)]
         devices = [device.id for device in self._cu.devices if 1 <= device.id <= MAX_POSITION]
-        texts.texts = {number: "" for number in (*devices, *(300 + n for n in users), *OTHER_TEXTS)}
+        sent = self.sent_texts or {}
+        numbers = (*devices, *(300 + n for n in users), *OTHER_TEXTS)
+        texts.texts = {number: sent.get(number, "") for number in numbers}
         texts.read_at = datetime.now(timezone.utc)
         return texts
 
@@ -423,6 +450,7 @@ class PanelSetup:
                     ):
                         results[str(number)] = "sent"
                         base.texts[number] = decode(text)
+                        self.sent_texts = {**(self.sent_texts or {}), number: decode(text)}
             LOGGER.info(
                 f"Sent {len(new)} texts to the keypads; answers: {answers.received}, "
                 f"other records: {dict(answers.others)}, identities: {answers.identities or 'none'}"

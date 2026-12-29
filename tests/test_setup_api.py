@@ -101,7 +101,7 @@ def _call(function, hass, **message):
 
 
 def _runtime(read=None, snapshot=None, busy=False):
-    setup = SimpleNamespace(read=read, snapshot=snapshot, busy=busy, texts=None)
+    setup = SimpleNamespace(read=read, snapshot=snapshot, busy=busy, texts=None, sent_texts=None)
     return {DATA_JABLOTRON: build_unit(), DATA_PANEL_SETUP: setup}
 
 

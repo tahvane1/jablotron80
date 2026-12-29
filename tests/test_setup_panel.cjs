@@ -263,6 +263,12 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   page.button('Send texts to keypads').click(); await pause();
   assert.match(questions.at(-1), /^720: HOME\n/); assert.match(page.text(), /Text 720: sent to the keypads/); assert.equal(page._textEdits.size, 0);
 
+  page.button('Send all again').click(); await pause();
+  assert.deepEqual(JSON.parse(JSON.stringify(hass.calls.at(-1).texts)), [{id: 720, text: 'HOME'}]); assert.match(questions.at(-1), /^720: HOME\n/);
+  confirmed = false; page.button('Send all again').click(); await pause(); confirmed = true;
+  assert.equal(page._textEdits.size, 0); assert.equal(page.button('Send texts to keypads').disabled, true);
+  assert.ok(page.button('Ask the panel again'));
+
   // changing the schedule
   const answers = [];
   hass = hassWith({get: get({snapshot: SNAPSHOT}), set_schedule: async () => { const next = answers.shift(); if (next.code) throw next; return next; },
