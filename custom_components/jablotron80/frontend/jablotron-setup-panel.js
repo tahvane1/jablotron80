@@ -27,7 +27,7 @@ const STYLE = `
   h2 { font-size:16px; font-weight:500; margin:16px 0 4px; } h2:first-child { margin-top:0; }
   .scroll { overflow-x:auto; } table { border-collapse:collapse; width:100%; }
   th, td { text-align:start; vertical-align:middle; padding:8px 12px 8px 0; border-bottom:1px solid var(--divider-color); }
-  th { font-weight:500; } thead th { color:var(--secondary-text-color); } .scroll input[type="text"] { width:160px; } .scroll td select { max-width:190px; }
+  th { font-weight:500; } thead th { color:var(--secondary-text-color); } .scroll input[type="text"] { width:160px; } .scroll input.keypad { width:calc(18em + 16px); max-width:58vw; } .scroll td select { max-width:190px; }
   .settings th { width:60%; font-weight:400; } .about { margin-top:4px; font-size:.875em; line-height:1.4; } td select { max-width:100%; }
   dl { margin:8px 0 0; display:grid; grid-template-columns:minmax(90px, max-content) 1fr; gap:6px 16px; } dt { font-weight:500; } dd { margin:0; color:var(--secondary-text-color); }
   details { margin:12px 0; } summary { cursor:pointer; min-height:32px; color:var(--primary-color); } h3 { font-size:1em; font-weight:500; margin:16px 0 0; }
@@ -476,6 +476,8 @@ class JablotronSetupPanel extends HTMLElement {
       }}))] : []),
     ];
   }
+  // A panel that stores longer texts keeps their length.
+  _longestText(item) { return Math.max(this._texts.max_length, item.text.length); }
   _editText(item, text) {
     if (text === item.text) this._textEdits.delete(item.id); else this._textEdits.set(item.id, text);
   }
@@ -504,6 +506,8 @@ class JablotronSetupPanel extends HTMLElement {
     const old = new Map(this._texts.texts.map(item => [item.id, item.text])), edits = [...this._textEdits].sort(([a], [b]) => a - b);
     const bad = edits.filter(([, text]) => !text.trim() || !sendable(text)).map(([id]) => id);
     if (bad.length) { this._complain(`A text must not be empty, and can have only letters, digits and common signs: ${bad.join(', ')}.`); return; }
+    const long = this._texts.texts.filter(item => (this._textEdits.get(item.id) ?? '').trimEnd().normalize('NFC').length > this._longestText(item)).map(item => item.id);
+    if (long.length) { this._complain(`These texts are too long; ${this._texts.max_length} characters are possible: ${long.join(', ')}.`); return; }
     if (!window.confirm(`${edits.map(([id, text]) => old.get(id) ? `${id}: ${old.get(id)} → ${text}` : `${id}: ${text}`).join('\n')}\n\n${this._texts.blind ? 'Open the covers of all keypads first. Nobody confirms these texts, so check them at the keypads afterwards.' : 'This is new and was not tried on many panels: texts can get lost.'}\n\n${SERVICE_QUESTION}`)) return;
     this._write({type: 'jablotron80/setup/set_texts', read_at: this._texts.read_at, texts: edits.map(([id, text]) => ({id, text}))}, id => `Text ${id}`);
   }
@@ -517,8 +521,8 @@ class JablotronSetupPanel extends HTMLElement {
     };
     update();
     const row = item => {
-      const field = el('input', {type: 'text', value: this._textEdits.get(item.id) ?? item.text, disabled: this._reading, 'aria-label': `Text ${item.id}`,
-        maxLength: Math.max(this._texts.max_length, item.text.length), input: event => { this._editText(item, event.target.value); update(); }});
+      const field = el('input', {type: 'text', className: 'keypad', value: this._textEdits.get(item.id) ?? item.text, disabled: this._reading, 'aria-label': `Text ${item.id}`,
+        maxLength: this._longestText(item), input: event => { this._editText(item, event.target.value); update(); }});
       return [item.about ? el('span', {}, String(item.id), el('div', {className: 'note about', textContent: item.about})) : String(item.id), field, ...([0, 3].includes(Math.floor(item.id / 100)) ? [this._nameOfText(item.id) ?? '–'] : [])];
     };
     return [

@@ -242,6 +242,7 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   page._render(); page.button('Use the names of Home Assistant').click(); assert.equal(at('Text 5').value, 'SOOGITUBA VAGA P');
   const type = (label, value) => at(label).listeners.input({target: {value}});
   for (const bad of ['🏠', 'Ā', 'A\\\\B']) { type('Text 720', bad); writeTexts().click(); assert.match(page.text(), /only letters, digits and common signs: 720/); }
+  assert.equal(at('Text 720').maxLength, 16); type('Text 720', 'Я'.repeat(17)); writeTexts().click(); assert.match(page.text(), /too long; 16 characters are possible: 720/);
   const asText = vm.runInContext('keypadText', context), fits = vm.runInContext('sendable', context);
   assert.deepEqual(['Входная дверь, 1-й этаж', 'Ёлка', 'Øst Łódź', 'Κουζίνα', 'Straße 🏠'].map(asText), ['ВХОДНАЯ ДВЕРЬ, 1-Й ЭТАЖ', 'ЁЛКА', 'ØST ŁODZ', 'ΚΟΥΖΊΝΑ', 'STRASSE ']);
   assert.ok(['ДОМ', 'ŽLUTÝ', 'ΚΩΔ', 'Dům №7', '5 €'].every(fits));
