@@ -42,7 +42,7 @@ Home Assistant is refused. The values are kept until the integration is reloaded
 
 ## Changing the panel
 
-Every change needs a reading first. The page lists old and new values and asks before it sends anything.
+Every change needs a reading first. The buttons that write the changes of a tab are at its top. The page lists old and new values and asks before it sends anything.
 
 | What | Where | Mode of the panel |
 |---|---|---|

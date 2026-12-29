@@ -12,6 +12,7 @@ const STYLE = `
     border-radius:var(--ha-card-border-radius, 12px); padding:16px; margin-bottom:16px; }
   .bar { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
   .below { margin-top:16px; }
+  .actions { position:sticky; top:0; z-index:1; padding:8px 0; margin-bottom:8px; background:var(--card-background-color, #fff); border-bottom:1px solid var(--divider-color); }
   a.button { display:inline-flex; align-items:center; box-sizing:border-box; text-decoration:none; }
   button, select, a.button { min-height:44px; padding:0 16px; border-radius:8px; border:0; font:inherit; cursor:pointer;
     background:var(--secondary-background-color); color:var(--primary-text-color); }
@@ -267,13 +268,13 @@ class JablotronSetupPanel extends HTMLElement {
     };
     update();
     return [
+      ...(editable ? [el('div', {className: 'bar actions'}, write)] : []),
       el('h2', {textContent: 'Clock'}),
       el('div', {className: 'bar'}, el('span', {}, data.clock ? clockText(data) : missing()),
         el('button', {type: 'button', textContent: "Set to Home Assistant's time", disabled: this._reading, click: () => this._setClock()})),
       el('h2', {textContent: 'Schedule, repeated every day'}),
       ...list(data.schedule.map(row), data.missing.schedule, 'No schedule is set.', ['Slot', 'Action', 'Time']),
-      ...(editable ? [el('div', {className: 'bar below'}, write)]
-        : [el('p', {className: 'note', textContent: 'The panel did not send its system split, so the schedule cannot be changed. Read again.'})]),
+      ...(editable ? [] : [el('p', {className: 'note', textContent: 'The panel did not send its system split, so the schedule cannot be changed. Read again.'})]),
     ];
   }
   _item(key) {
@@ -340,7 +341,7 @@ class JablotronSetupPanel extends HTMLElement {
     this._write({type: 'jablotron80/setup/change', read_at: this._snapshot.read_at, changes}, key => this._label(key));
   }
   _complain(text) { this._error = text; this._outcome = null; this._render(); this._showStatus(); }
-  // The buttons below a tab, and what to call after every edit. The edits of all tabs are written together.
+  // The buttons at the top of a tab, and what to call after every edit. The edits of all tabs are written together.
   _actions(choices) {
     const write = el('button', {type: 'button', className: 'primary', click: () => this._writeChanges()});
     const save = choices && el('button', {type: 'button', textContent: 'Save to Home Assistant', click: () => this._saveChoices()});
@@ -350,7 +351,7 @@ class JablotronSetupPanel extends HTMLElement {
       if (save) save.disabled = this._reading || !this._choices.size;
     };
     update();
-    return [el('div', {className: 'bar below'}, write, ...(save ? [save] : [])), update];
+    return [el('div', {className: 'bar actions'}, write, ...(save ? [save] : [])), update];
   }
   _settings(data) {
     const [actions, update] = this._actions(false);
@@ -374,12 +375,12 @@ class JablotronSetupPanel extends HTMLElement {
       return [field, about, ...(note ? [note] : [])];
     };
     return [
+      actions,
       ...[...new Set(data.settings.map(item => item.group))].flatMap(group => [
         el('h2', {textContent: group}),
         el('table', {className: 'settings'}, el('tbody', {}, ...data.settings.filter(item => item.group === group).map(item =>
           el('tr', {}, el('th', {scope: 'row'}, item.name, el('p', {className: 'note about', textContent: item.about})), el('td', {}, ...value(item)))))),
       ]),
-      actions,
     ];
   }
   // Cells for the reaction and the section of a device or code in the panel
@@ -441,13 +442,14 @@ class JablotronSetupPanel extends HTMLElement {
         ...(gone ? ['Not in the panel any more', '–'] : this._reaction(key, item, data, update))];
     };
     return [
+      actions,
       el('p', {}, 'Number of wired inputs: ', orMissing(data.wired_inputs)),
       this._hint(data.devices, 'devices'),
       el('p', {className: 'note', textContent: data.section_lines.device}),
       this._help('device', data),
       ...list(data.devices.map(row), data.missing.devices, 'No devices are enrolled.',
         ['In HA', 'Address', 'Name', 'Type', 'Model', 'Reaction', data.has_sections.device ? 'Section' : 'PG output']),
-      actions, ...this._enrolment(data),
+      ...this._enrolment(data),
     ];
   }
   _enrolment(data) {
@@ -521,7 +523,6 @@ class JablotronSetupPanel extends HTMLElement {
     const names = ['Devices', '', 'Panel, service code and communicator', 'Users', 'Status', 'Events and outputs', 'SMS', 'Display'];
     const texts = this._texts?.texts || [], groups = [...new Set(texts.map(item => Math.floor(item.id / 100)))];
     const write = el('button', {type: 'button', className: 'primary', click: () => this._writeTexts()});
-    const read = el('button', {type: 'button', textContent: this._texts?.blind ? 'Ask the panel again' : 'Read keypad texts', disabled: this._reading, click: () => this._readTexts()});
     const update = () => {
       write.textContent = `${this._texts?.blind ? 'Send' : 'Write'} ${this._textEdits.size > 1 ? `${this._textEdits.size} ` : ''}texts to ${this._texts?.blind ? 'keypads' : 'panel'}`;
       write.disabled = this._reading || !this._textEdits.size;
@@ -532,17 +533,20 @@ class JablotronSetupPanel extends HTMLElement {
         maxLength: this._longestText(item), input: event => { this._editText(item, event.target.value); update(); }});
       return [item.about ? el('span', {}, String(item.id), el('div', {className: 'note about', textContent: item.about})) : String(item.id), field, ...([0, 3].includes(Math.floor(item.id / 100)) ? [this._nameOfText(item.id) ?? '–'] : [])];
     };
+    const button = (textContent, click) => el('button', {type: 'button', textContent, disabled: this._reading, click});
     return [
+      ...(texts.length ? [el('div', {className: 'bar actions'}, write)] : []),
+      // Only the button that sends stays in view: on a phone these would cover much of the screen.
+      el('div', {className: 'bar'},
+        ...(texts.some(item => this._nameOfText(item.id) !== undefined) ? [button('Use the names of Home Assistant', () => this._takeNames())] : []),
+        ...(this._texts?.blind && texts.some(item => item.text) ? [button('Send all again', () => this._sendAllTexts())] : []),
+        button(this._texts?.blind ? 'Ask the panel again' : 'Read keypad texts', () => this._readTexts())),
       ...(this._texts?.blind ? [el('p', {textContent: 'This panel does not send the keypad texts. They are probably only in the keypads, which cannot be read. ' +
         'So the fields show what was sent from here before; an empty field does not mean that the keypad has no text. ' +
         'Open the covers of the keypads so that they are awake, fill in what you want to change, and send it. ' +
         'The keypads do not confirm it, so check the texts there.'})] : [
       el('p', {className: 'note', textContent: 'The texts that the keypads show, as stored in the panel. This is new: please check whether they match your keypad.'}),
       el('p', {className: 'note', textContent: 'A keypad copies the texts while the panel sends them, and only when it is awake: open its cover, then press "Read keypad texts". Do this after changing texts too.'})]),
-      el('div', {className: 'bar below'}, ...(this._texts?.blind ? [] : [read]),
-        ...(texts.some(item => this._nameOfText(item.id) !== undefined) ? [el('button', {type: 'button', textContent: 'Use the names of Home Assistant', disabled: this._reading, click: () => this._takeNames()})] : []),
-        ...(texts.length ? [write] : []),
-        ...(this._texts?.blind ? [...(texts.some(item => item.text) ? [el('button', {type: 'button', textContent: 'Send all again', disabled: this._reading, click: () => this._sendAllTexts()})] : []), read] : [])),
       ...(this._texts?.missing.length ? [el('p', {className: 'error', textContent: `Not received completely: ${this._texts.missing.map(group => names[group] || `Group ${group}`).join('; ')}.`})] : []),
       ...groups.flatMap(group => [el('h2', {textContent: names[group] || `Group ${group}`}),
         table(['Number', 'Text', ...([0, 3].includes(group) ? ['In Home Assistant'] : [])], texts.filter(item => Math.floor(item.id / 100) === group).map(row))]),
@@ -620,11 +624,12 @@ class JablotronSetupPanel extends HTMLElement {
         ...(gone ? ['–', '–'] : this._reaction(key, item, data, update))];
     };
     return [
+      actions,
       this._hint(data.codes, 'codes'),
       el('p', {className: 'note', textContent: data.section_lines.code}),
       this._help('code', data),
       ...list(data.codes.map(row), data.missing.codes, 'No user codes are set.', ['In HA', 'Position', 'Name', 'Code', 'Card', 'Reaction', data.has_sections.code ? 'Section' : 'PG output']),
-      actions, ...this._codeForm(data),
+      ...this._codeForm(data),
     ];
   }
   _codeForm(data) {

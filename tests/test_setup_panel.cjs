@@ -269,6 +269,14 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   assert.equal(page._textEdits.size, 0); assert.equal(page.button('Send texts to keypads').disabled, true);
   assert.ok(page.button('Ask the panel again'));
 
+  // the buttons are at the same place on every tab
+  for (const [tab, first] of [['Settings', 'Write to panel'], ['Clock and schedule', 'Write schedule to panel'], ['Devices', 'Write to panel'], ['Codes', 'Write to panel'], ['Keypad texts', 'Send texts to keypads']]) {
+    page.button(tab).click();
+    const [bar] = page.shadowRoot.all(node => node.attributes.role === 'tabpanel')[0].children;
+    assert.equal(bar.className, 'bar actions', tab); assert.equal(bar.children[0].textContent, first); assert.equal(bar.children[0].className, 'primary');
+    assert.equal(page.shadowRoot.all(node => node.className === 'primary').length, 2, 'only this one and Read from panel');
+  }
+
   // changing the schedule
   const answers = [];
   hass = hassWith({get: get({snapshot: SNAPSHOT}), set_schedule: async () => { const next = answers.shift(); if (next.code) throw next; return next; },
