@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 
 import pytest
 
@@ -246,6 +247,79 @@ def test_close_leaves_the_mode_at_once():
         await asyncio.wait_for(setup.close(), 5)
         await _fails(caller, "read_incomplete")
         assert panel.state == DISARMED and not setup.busy
+
+    _run(panel, scenario)
+
+
+def test_slow_bus_after_a_lost_end_of_dump_still_gets_the_esc():
+    # The packet loop looks for the end of the dump in up to 300 records. It must let go when we give up,
+    # or no '#' is sent before the presses are used up.
+    panel = SimulatedPanel(dump=[])
+
+    async def scenario(unit, setup, stuck):
+        original = panel.read_until
+        panel.read_until = lambda terminator=b"\xff": (time.sleep(0.03), original(terminator))[1]
+        session.DUMP_TIMEOUT, session.MODE_TIMEOUT = 0.3, 5.0
+        await _fails(setup.read(), "read_incomplete")
+        assert panel.writes == ENTER + [GET, ESC] and panel.state == DISARMED and stuck == []
+
+    _run(panel, scenario)
+
+
+def test_stale_disarmed_state_is_not_trusted():
+    # The status in the central unit is processed later than it is received.
+    panel = SimulatedPanel()
+
+    async def scenario(unit, setup, stuck):
+        async def ignore(*_):
+            pass
+
+        unit._process_state = ignore
+        panel.state = ARMED
+        await _until(lambda: unit.fresh_panel_state == ARMED)
+        assert unit._last_state == DISARMED
+        await _fails(setup.read(), "not_disarmed")
+        assert panel.writes == []
+
+    _run(panel, scenario)
+
+
+def test_no_fresh_status_sends_nothing():
+    panel = SimulatedPanel()
+
+    async def scenario(unit, setup, stuck):
+        panel.mute_after = 0
+        await asyncio.sleep(0.05)
+        unit._connection._panel_state = None
+        await _fails(setup.read(), "panel_unavailable")
+        assert panel.writes == []
+
+    _run(panel, scenario)
+
+
+def test_close_while_entering_counts_no_refusal():
+    panel = SimulatedPanel(refuse=True)
+
+    async def scenario(unit, setup, stuck):
+        session.MODE_TIMEOUT = 60.0
+        caller = asyncio.create_task(setup.read())
+        await _until(lambda: len(panel.writes) >= 3)
+        await asyncio.wait_for(setup.close(), 5)
+        await _fails(caller, "read_incomplete")
+        assert panel.writes[-1] == ESC and setup._refusals == 0
+
+    _run(panel, scenario)
+
+
+def test_warning_even_when_the_session_is_cancelled_while_leaving():
+    panel = SimulatedPanel(ignore_esc=99)
+
+    async def scenario(unit, setup, stuck):
+        caller = asyncio.create_task(setup.read())
+        await _until(lambda: ESC in panel.writes)
+        setup._task.cancel()
+        await asyncio.gather(caller, setup._task, return_exceptions=True)
+        assert stuck == [True] and not unit.setup_active
 
     _run(panel, scenario)
 

@@ -1088,6 +1088,8 @@ class JablotronConnection:
 
     async def read_until_found(self, prefix: Union[bytes, tuple], max_records: int = 10) -> bool:
         for i in range(max_records):
+            if self._send_cmd is not None and self._send_cmd.cancelled:
+                return False  # do not keep the next command waiting
             records_tmp = await self._read_data()
             await self._forward_records(records_tmp)
             for record in records_tmp:

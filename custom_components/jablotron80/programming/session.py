@@ -73,8 +73,9 @@ class PanelSetup:
         """End a running read early, but leave the mode properly."""
         self._closing.set()
         if self.busy:
-            await asyncio.wait({self._task}, timeout=(LEAVE_PRESSES + 1) * LEAVE_TIMEOUT)
+            await asyncio.wait({self._task}, timeout=(3 * LEAVE_PRESSES + 1) * LEAVE_TIMEOUT)
             self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
 
     def _check_ready(self) -> None:
         connection = self._cu._connection
@@ -94,6 +95,11 @@ class PanelSetup:
         try:
             if not await self._wait(lambda: self._cu.command_idle, IDLE_TIMEOUT):
                 raise SetupError("busy")
+            # The central unit processes a status later than it was received, so look at the newest one too.
+            if not await self._wait(lambda: self._cu.fresh_panel_state is not None, LEAVE_TIMEOUT):
+                raise SetupError("panel_unavailable")
+            if not self._disarmed():
+                raise SetupError("not_disarmed")
             self._check_ready()
             self._cu.setup_record_listener = snapshot.feed
             try:
@@ -113,10 +119,12 @@ class PanelSetup:
             "*0" + self._cu._master_code, b"\xa1", b"\xb8\xff", max_retries=0, from_setup=True
         )
         # The status tells whether it worked; the beeps may get lost.
-        entered = await self._wait(self._in_maintenance, MODE_TIMEOUT)
+        await self._wait(lambda: self._in_maintenance() or self._closing.is_set(), MODE_TIMEOUT)
         command.cancelled = True
-        if entered:
+        if self._in_maintenance():
             self._refusals = 0
+        elif self._closing.is_set():
+            raise SetupError("read_incomplete")
         elif JablotronState.is_disarmed_state(self._cu.fresh_panel_state):
             self._refusals += 1
             LOGGER.warning("The panel did not enter maintenance mode")
@@ -143,20 +151,37 @@ class PanelSetup:
 
     async def _leave(self) -> None:
         """Press '#' until the panel reports that it is disarmed. The first press also clears typed keys."""
-        for _ in range(LEAVE_PRESSES):
-            await self._wait(lambda: self._cu.command_idle, LEAVE_TIMEOUT)
+        left = False
+        try:
+            left = await self._press_until_left()
+        finally:  # also when this is cancelled: the house may be unprotected
+            if not left:
+                LOGGER.warning(
+                    "The panel did not confirm that it left maintenance mode; press # on the keypad"
+                )
+                self._on_stuck()
+        if not left:
+            raise SetupError("still_in_mode")
+
+    async def _press_until_left(self) -> bool:
+        now = asyncio.get_running_loop().time
+        # A press counts only when it was really sent, so a dead connection needs its own limit.
+        deadline = now() + 2 * LEAVE_PRESSES * LEAVE_TIMEOUT
+        presses = 0
+        while presses < LEAVE_PRESSES and now() < deadline:
             command = JablotronCommand(
                 name="Leave setup", code=b"\x8e", accepted_prefix=(b"\xa1\xff", b"\xa4\xff"), max_retries=0
             )
             await self._cu._connection.add_command(command)
-            await self._wait(command._event.is_set, LEAVE_TIMEOUT)
-            left = await self._wait(self._disarmed, LEAVE_TIMEOUT)
-            command.cancelled = True
-            if left:
-                return
-        LOGGER.warning("The panel did not confirm that it left maintenance mode; press # on the keypad")
-        self._on_stuck()
-        raise SetupError("still_in_mode")
+            try:
+                if not await self._wait(command._event.is_set, deadline - now()):
+                    return False
+                presses += 1
+                if await self._wait(self._disarmed, LEAVE_TIMEOUT):
+                    return True
+            finally:
+                command.cancelled = True
+        return False
 
     def _in_maintenance(self) -> bool:
         state = self._cu.fresh_panel_state
