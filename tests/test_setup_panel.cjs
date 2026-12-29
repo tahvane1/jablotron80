@@ -88,7 +88,6 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   // values
   assert.match(page.text(), /Delays and alarm/); assert.match(page.text(), /Exit delay 30 s +Told by Home Assistant/);
   assert.match(page.text(), /Entrance delay Not received/); assert.match(page.text(), /Arm without a code Unknown \(7\)/);
-  assert.match(page.text(), /have not been checked against a real panel/);
   page.button('Schedule').click(); assert.match(page.text(), /Arm all 22:30/); assert.equal(page.button('Schedule').focused, true);
   page.button('Devices').click();
   assert.match(page.text(), /Number of wired inputs: +14/);
