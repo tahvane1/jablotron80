@@ -448,7 +448,7 @@ class JablotronSetupPanel extends HTMLElement {
       el('p', {className: 'note', textContent: data.section_lines.device}),
       this._help('device', data),
       ...list(data.devices.map(row), data.missing.devices, 'No devices are enrolled.',
-        ['In HA', 'Address', 'Name', 'Type', 'Model', 'Reaction', data.has_sections.device ? 'Section' : 'PG output']),
+        ['In HA', 'Address', 'HA name', 'HA type', 'Model', 'Reaction', data.has_sections.device ? 'Section' : 'PG output']),
       ...this._enrolment(data),
     ];
   }
@@ -549,7 +549,7 @@ class JablotronSetupPanel extends HTMLElement {
       el('p', {className: 'note', textContent: 'A keypad copies the texts while the panel sends them, and only when it is awake: open its cover, then press "Read keypad texts". Do this after changing texts too.'})]),
       ...(this._texts?.missing.length ? [el('p', {className: 'error', textContent: `Not received completely: ${this._texts.missing.map(group => names[group] || `Group ${group}`).join('; ')}.`})] : []),
       ...groups.flatMap(group => [el('h2', {textContent: names[group] || `Group ${group}`}),
-        table(['Number', 'Text', ...([0, 3].includes(group) ? ['In Home Assistant'] : [])], texts.filter(item => Math.floor(item.id / 100) === group).map(row))]),
+        table(['Number', 'Text', ...([0, 3].includes(group) ? ['HA name'] : [])], texts.filter(item => Math.floor(item.id / 100) === group).map(row))]),
       ...(this._texts?.unrecognised.length ? [el('h2', {textContent: 'Not recognised'}), el('pre', {textContent: this._texts.unrecognised.join('\n')})] : []),
     ];
   }
@@ -628,7 +628,7 @@ class JablotronSetupPanel extends HTMLElement {
       this._hint(data.codes, 'codes'),
       el('p', {className: 'note', textContent: data.section_lines.code}),
       this._help('code', data),
-      ...list(data.codes.map(row), data.missing.codes, 'No user codes are set.', ['In HA', 'Position', 'Name', 'Code', 'Card', 'Reaction', data.has_sections.code ? 'Section' : 'PG output']),
+      ...list(data.codes.map(row), data.missing.codes, 'No user codes are set.', ['In HA', 'Position', 'HA name', 'Code', 'Card', 'Reaction', data.has_sections.code ? 'Section' : 'PG output']),
       ...this._codeForm(data),
     ];
   }
