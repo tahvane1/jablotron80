@@ -66,7 +66,10 @@ class Connection:
 
 
 def _hass(**setups):
-    entries = [SimpleNamespace(entry_id=entry_id, title=f"Title {entry_id}") for entry_id in setups]
+    entries = [
+        SimpleNamespace(entry_id=entry_id, title=f"Title {entry_id}", data={"serial_port": f"/dev/{entry_id}"})
+        for entry_id in setups
+    ]
     return SimpleNamespace(
         data={DOMAIN: {"user_codes": object(), **{k: v for k, v in setups.items() if v is not None}}},
         config_entries=SimpleNamespace(async_entries=lambda domain: entries if domain == DOMAIN else []),
@@ -103,6 +106,14 @@ def test_get_before_the_first_read_has_no_snapshot(api):
     }
     second = _call(api.ws_get, _hass(a=_runtime(), b=_runtime(busy=True)), type="jablotron80/setup/get", entry_id="b")
     assert second.result["entry_id"] == "b" and second.result["busy"] is True
+
+
+def test_installations_with_the_same_name_show_their_serial_port(api):
+    hass = _hass(a=_runtime(), b=_runtime(), c=_runtime())
+    entries = hass.config_entries.async_entries(DOMAIN)
+    entries[0].title = entries[1].title = "Jablotron 80"
+    panels = _call(api.ws_get, hass, type="jablotron80/setup/get").result["panels"]
+    assert [panel["title"] for panel in panels] == ["Jablotron 80 (/dev/a)", "Jablotron 80 (/dev/b)", "Title c"]
 
 
 def test_get_without_a_loaded_panel(api):
@@ -242,6 +253,7 @@ def test_page_registered_once_and_removed_once(frontend):
     options = frontend.register.await_args.kwargs
     assert options["require_admin"] is True and options["embed_iframe"] is False
     assert options["frontend_url_path"] == "jablotron80-setup"
+    assert options["sidebar_title"] == "Jablotron 80"
     assert options["webcomponent_name"] == "jablotron-setup-panel"
     assert options["module_url"] == "/jablotron80/frontend/jablotron-setup-panel.js?v=1.2"
 

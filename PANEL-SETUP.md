@@ -1,10 +1,13 @@
-# Alarm panel setup page
+# Jablotron 80 setup page
 
-Administrators find **Alarm panel setup** in the Home Assistant sidebar. It shows what is stored in the control panel:
+Administrators find the page **Jablotron 80** in the Home Assistant sidebar. It shows what is stored in the control panel:
 settings, the automatic arming schedule, devices and user codes. **It only reads. Nothing can be changed yet.**
 
 The meaning of the values comes from the JA-80K installation manual and has not been compared with a real panel yet.
 Compare important values with your keypad.
+
+With several installations there is still one page, with a list to choose from. Installations with the same name show their
+serial port too. To give them better names, rename them under **Settings > Devices & services > Jablotron 80**.
 
 ## Reading
 

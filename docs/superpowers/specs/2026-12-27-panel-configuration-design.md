@@ -69,7 +69,8 @@ live trial (section 9) before it is released.
 
 ### 5.1 What the administrator sees
 
-A page called **Alarm panel setup** in the HA sidebar, for administrators only. Tabs: *Settings*, *Schedule*, *Devices*,
+A page called **Jablotron 80** in the HA sidebar, titled "Jablotron 80 setup", for administrators only. One page serves
+all installations. Tabs: *Settings*, *Schedule*, *Devices*,
 *Codes*, *Keypad texts*, *Backup*.
 
 1. **Read from panel.** This also needs maintenance mode, so the panel must be disarmed and is briefly not protecting.

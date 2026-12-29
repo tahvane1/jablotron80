@@ -6,7 +6,7 @@ import voluptuous as vol
 
 from homeassistant.components import websocket_api
 
-from ..const import DATA_JABLOTRON, DATA_PANEL_SETUP, DOMAIN
+from ..const import CONFIGURATION_SERIAL_PORT, DATA_JABLOTRON, DATA_PANEL_SETUP, DOMAIN
 from .session import SetupError
 from .view import describe
 
@@ -22,6 +22,22 @@ def _panels(hass):
         for entry in hass.config_entries.async_entries(DOMAIN)
         if isinstance(data.get(entry.entry_id), dict) and DATA_PANEL_SETUP in data[entry.entry_id]
     }
+
+
+def _titles(panels):
+    """Every installation is called the same unless the user renamed it, so tell those apart by the port."""
+    titles = [entry.title for entry, _ in panels.values()]
+    return [
+        {
+            "entry_id": entry_id,
+            "title": (
+                f"{entry.title} ({entry.data[CONFIGURATION_SERIAL_PORT]})"
+                if titles.count(entry.title) > 1
+                else entry.title
+            ),
+        }
+        for entry_id, (entry, _) in panels.items()
+    ]
 
 
 def _snapshot(runtime):
@@ -48,7 +64,7 @@ async def ws_get(hass, connection, msg):
     connection.send_result(
         msg["id"],
         {
-            "panels": [{"entry_id": key, "title": entry.title} for key, (entry, _) in panels.items()],
+            "panels": _titles(panels),
             "entry_id": entry_id,
             "busy": runtime is not None and runtime[DATA_PANEL_SETUP].busy,
             "snapshot": None if runtime is None else _snapshot(runtime),

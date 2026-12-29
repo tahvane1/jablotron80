@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** An administrator opens "Alarm panel setup" in Home Assistant, presses *Read from panel*, and sees every setting, schedule slot, device and user code stored in the control panel. Nothing can be changed yet.
+**Goal:** An administrator opens "Jablotron 80" in Home Assistant, presses *Read from panel*, and sees every setting, schedule slot, device and user code stored in the control panel. Nothing can be changed yet.
 
 **Architecture:** A new `programming/` package holds a table of settings (`registry.py`), a parser for the `E6` dump (`snapshot.py`) and the only code that enters and leaves maintenance mode (`session.py`). `JA80CentralUnit` gets small hooks: it forwards `E6` records, exposes a fresh panel state, and refuses other commands during a session. An admin-only WebSocket API feeds a plain custom-element page.
 
@@ -304,7 +304,7 @@ def test_no_pin_in_logs_or_errors(caplog):      # DEBUG level; neither "1234" no
   - `jablotron80/setup/get` `{entry_id?: str}` → `{"panels": [{"entry_id", "title"}], "entry_id", "busy", "snapshot": {…} | null}`. Without `entry_id`: the first loaded entry; none loaded: `entry_id: null`
   - `jablotron80/setup/read` `{entry_id: str}` → `{"snapshot": {…}}`. `SetupError` → `send_error(id, err.code, str(err))`; unknown entry → `not_found`; anything else → `operation_failed` / "Reading failed." and the exception's type name in the log
 - `api.async_setup_api(hass)` registers the commands once
-- `frontend.async_setup_panel(hass)` / `frontend.async_remove_panel(hass)`: URL path `jablotron80-setup`, component `jablotron-setup-panel`, title "Alarm panel setup", icon `mdi:shield-edit`, `require_admin=True`, `embed_iframe=False`, module URL `/jablotron80/frontend/jablotron-setup-panel.js?v=<manifest version>`. Registered for the first entry, removed with the last one. The script is added to the existing single static-path registration
+- `frontend.async_setup_panel(hass)` / `frontend.async_remove_panel(hass)`: URL path `jablotron80-setup`, component `jablotron-setup-panel`, sidebar title "Jablotron 80", icon `mdi:shield-edit`, `require_admin=True`, `embed_iframe=False`, module URL `/jablotron80/frontend/jablotron-setup-panel.js?v=<manifest version>`. Registered for the first entry, removed with the last one. The script is added to the existing single static-path registration
 
 Wiring in `async_setup_entry`: create `ModeWarning` and set `cu.panel_state_listener` **before** `cu.initialize()`, so that the first status is seen; close it when setup fails. Create `PanelSetup(cu, on_stuck=warning.show)` afterwards and store both in the entry's runtime dict. In `async_unload_entry`, after the platforms: `await setup.close()`, `warning.close()`, then `cu.shutdown()`.
 

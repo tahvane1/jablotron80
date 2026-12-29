@@ -5,7 +5,7 @@ from pathlib import Path
 
 from homeassistant.components.http import StaticPathConfig
 
-from .const import DOMAIN
+from .const import DOMAIN, NAME
 
 BASE_URL = "/jablotron80/frontend"
 RESOURCE_URL = f"{BASE_URL}/jablotron-user-code-card.js"
@@ -52,7 +52,7 @@ async def async_setup_panel(hass):
             hass,
             frontend_url_path=SETUP_PANEL_PATH,
             webcomponent_name="jablotron-setup-panel",
-            sidebar_title="Alarm panel setup",
+            sidebar_title=NAME,
             sidebar_icon="mdi:shield-edit",
             # The version makes browsers load the new file after an update.
             module_url=f"{SETUP_PANEL_URL}?v={integration.version}",

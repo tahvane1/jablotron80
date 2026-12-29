@@ -63,6 +63,7 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   for (let i = 0; i < 10; i++) page.hass = {...hass, states: {}};
   await pause();
   assert.equal(hass.calls.length, 1);
+  assert.match(page.text(), /Jablotron 80 setup/);
   assert.match(page.text(), /Nothing has been read yet/);
   assert.equal(page.button('Schedule'), undefined);
   assert.equal(page.shadowRoot.all(node => node.tag === 'select').length, 0, 'one panel needs no selector');
