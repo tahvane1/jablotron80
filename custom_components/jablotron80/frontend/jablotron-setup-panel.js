@@ -29,6 +29,8 @@ const STYLE = `
   th, td { text-align:start; vertical-align:middle; padding:8px 12px 8px 0; border-bottom:1px solid var(--divider-color); }
   th { font-weight:500; } thead th { color:var(--secondary-text-color); } .scroll input[type="text"] { width:160px; } .scroll td select { max-width:190px; }
   .settings th { width:60%; font-weight:400; } .about { margin-top:4px; font-size:.875em; line-height:1.4; } td select { max-width:100%; }
+  dl { margin:8px 0 0; display:grid; grid-template-columns:minmax(90px, max-content) 1fr; gap:6px 16px; } dt { font-weight:500; } dd { margin:0; color:var(--secondary-text-color); }
+  details { margin:12px 0; } summary { cursor:pointer; min-height:32px; color:var(--primary-color); } h3 { font-size:1em; font-weight:500; margin:16px 0 0; }
   .note, .missing { color:var(--secondary-text-color); } .missing { font-style:italic; }
   .error { color:var(--error-color); } p { margin:12px 0 0; } pre { margin:0; white-space:pre-wrap; }
 `;
@@ -48,7 +50,7 @@ const BUSY_POLL_MS = 3000;
 function el(tag, properties = {}, ...children) {
   const node = document.createElement(tag);
   for (const [name, value] of Object.entries(properties)) {
-    if (name === 'click' || name === 'change' || name === 'input') node.addEventListener(name, value);
+    if (name === 'click' || name === 'toggle' || name === 'change' || name === 'input') node.addEventListener(name, value);
     else if (name.startsWith('aria-') || name === 'role' || name === 'scope') node.setAttribute(name, value);
     else node[name] = value;
   }
@@ -123,6 +125,7 @@ class JablotronSetupPanel extends HTMLElement {
     this._changes = new Map();  // "setting:20", "device:5" or "code:7" -> new value(s) for the panel
     this._edits = new Map();  // slot -> {value, time}, only what differs from the panel
     this._textEdits = new Map();  // number of a keypad text -> new text
+    this._helpOpen = false;  // the page is built anew after every action
     this._revision = 0;  // answers for an earlier selection are ignored
     this._timer = null;
   }
@@ -350,11 +353,19 @@ class JablotronSetupPanel extends HTMLElement {
       const text = item.text === null ? `Unknown (${item.value})` : item.text, key = `setting:${item.record}`;
       const known = item.choices.some(choice => choice.value === item.value);
       const note = item.note ? el('p', {className: 'note', textContent: item.note, hidden: this._changes.has(key)}) : null;
+      // A closed list has no room for explanations, so the chosen value is explained below it.
+      const about = el('p', {className: 'note about', 'aria-live': 'polite'});
+      const explain = chosen => {
+        const choice = item.choices.find(entry => entry.value === chosen);
+        about.textContent = [choice ? choice.about : item.value_about, chosen !== item.value && choice?.warning].filter(Boolean).join(' ');
+        about.hidden = !about.textContent;
+      };
+      explain(this._changes.get(key)?.value ?? item.value);
       const field = item.choices.length < (known ? 2 : 1) ? text : select(item.name, known ? item.choices : [{value: item.value, text}, ...item.choices],
         this._changes.get(key)?.value ?? item.value, this._reading, chosen => {
-          this._change(key, item, {value: chosen}); if (note) note.hidden = this._changes.has(key); update();
+          this._change(key, item, {value: chosen}); if (note) note.hidden = this._changes.has(key); explain(chosen); update();
         });
-      return [field, ...(note ? [note] : [])];
+      return [field, about, ...(note ? [note] : [])];
     };
     return [
       ...[...new Set(data.settings.map(item => item.group))].flatMap(group => [
@@ -392,6 +403,13 @@ class JablotronSetupPanel extends HTMLElement {
       }});
     return [use, name || item.name];
   }
+  _help(kind, data) {
+    return el('details', {open: this._helpOpen, toggle: event => { this._helpOpen = event.target.open; }},
+      el('summary', {textContent: 'What do the reactions and sections mean?'}),
+      ...data.help[kind].flatMap(part => [el('h3', {textContent: part.title}),
+        ...(part.note ? [el('p', {className: 'note', textContent: part.note})] : []),
+        ...(part.items.length ? [el('dl', {}, ...part.items.flatMap(item => [el('dt', {textContent: item.text}), el('dd', {textContent: item.about})]))] : [])]));
+  }
   _hint(items, what) {
     const fresh = items.filter(item => !item.in_ha).length;
     return el('p', {className: 'note', textContent: (fresh ? `${fresh} of these ${what} ${fresh === 1 ? 'is' : 'are'} not in Home Assistant. ` : '') +
@@ -414,6 +432,7 @@ class JablotronSetupPanel extends HTMLElement {
     return [
       el('p', {}, 'Number of wired inputs: ', orMissing(data.wired_inputs)),
       this._hint(data.devices, 'devices'),
+      this._help('device', data),
       ...list(data.devices.map(row), data.missing.devices, 'No devices are enrolled.',
         ['In HA', 'Address', 'Name', 'Type', 'Model', 'Reaction', 'Section']),
       actions, ...this._enrolment(data),
@@ -572,6 +591,7 @@ class JablotronSetupPanel extends HTMLElement {
     };
     return [
       this._hint(data.codes, 'codes'),
+      this._help('code', data),
       ...list(data.codes.map(row), data.missing.codes, 'No user codes are set.', ['In HA', 'Position', 'Name', 'Code', 'Card', 'Reaction', 'Section']),
       actions, ...this._codeForm(data),
     ];

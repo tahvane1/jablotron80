@@ -160,8 +160,9 @@ def test_read_returns_described_values_without_pins(api):
         "value": 3,
         "text": "30 s",
         "note": None,
+        "value_about": None,
         "choices": [
-            {"value": n, "text": f"{n * 10} s", "warning": None} for n in range(1, 10)
+            {"value": n, "text": f"{n * 10} s", "about": None, "warning": None} for n in range(1, 10)
         ],
     }
     assert snapshot["wired_inputs"] == 4

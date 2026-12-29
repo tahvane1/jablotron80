@@ -35,7 +35,7 @@ const pause = () => new Promise(resolve => setImmediate(resolve));
 const SNAPSHOT = {
   read_at: '2026-12-29T10:00:00+00:00', wired_inputs: 14,
   settings: [
-    {record: '20', group: 'Delays and alarm', name: 'Exit delay', about: 'Time to <i>leave</i>.', value: 3, text: '30 s', note: 'Told by Home Assistant.', choices: [{value: 3, text: '30 s', warning: null}, {value: 4, text: '40 s', warning: 'Careful.'}]},
+    {record: '20', group: 'Delays and alarm', name: 'Exit delay', about: 'Time to <i>leave</i>.', value: 3, text: '30 s', note: 'Told by Home Assistant.', choices: [{value: 3, text: '30 s', about: 'As usual.', warning: null}, {value: 4, text: '40 s', about: 'Longer.', warning: 'Careful.'}]},
     {record: '21', group: 'Delays and alarm', name: 'Entrance delay', about: '', value: null, text: null, note: null, choices: []},
     {record: '30', group: 'Arming', name: 'Arm without a code', about: '', value: 7, text: null, note: null, choices: []},
   ],
@@ -43,6 +43,7 @@ const SNAPSHOT = {
   schedule_choices: [{value: 0, text: 'Nothing'}, {value: 1, text: 'Arm all'}, {value: 2, text: 'Disarm all'}],
   schedule: [{slot: 1, value: 0, action: 'Nothing', time: '00:00'}, {slot: 2, value: 1, action: 'Arm all', time: '22:30'}],
   reactions: [{value: 1, text: 'Natural'}, {value: 8, text: 'PG control'}], pg_control: 8,
+  help: {device: [{title: 'Reaction', note: null, items: [{text: 'Natural', about: 'Made for it.'}]}, {title: 'Section', note: 'Not split.', items: []}], code: [{title: 'Reaction', note: 'For codes.', items: []}]},
   sections: [{value: 1, text: 'A'}, {value: 3, text: 'C'}], outputs: [{value: 1, text: 'PGX'}, {value: 3, text: 'PGX and PGY'}],
   device_types: [{value: 'keypad', text: 'Keypad'}, {value: 'other', text: 'Other'}],
   devices: [{id: 5, name: '<img src=x>', type: 'keypad', in_ha: true, in_panel: true, model: 'JA-81F', serial: '04743821', reaction: 'Natural', section: 'C', reaction_value: 1, section_value: 3}],
@@ -91,7 +92,7 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   assert.equal(page.button('Read from panel').disabled, false);
 
   // values
-  assert.match(page.text(), /Delays and alarm/); assert.match(page.text(), /Exit delay Time to <i>leave<\/i>\. 30 s 40 s +Told by Home Assistant/);
+  assert.match(page.text(), /Delays and alarm/); assert.match(page.text(), /Exit delay Time to <i>leave<\/i>\. 30 s 40 s +As usual\. +Told by Home Assistant/);
   assert.match(page.text(), /Entrance delay +Not received/); assert.match(page.text(), /Arm without a code +Unknown \(7\)/);
   page.button('Clock and schedule').click(); assert.equal(page.button('Clock and schedule').focused, true);
   assert.match(page.text(), /2026-01-02 18:44, 360 d 20 h 18 min behind/);
@@ -179,6 +180,16 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   page.button('Remove code and card').click(); await pause(); await pause();
   assert.equal(JSON.stringify(posts[1][2]), JSON.stringify({entry_id: 'a', read_at: SNAPSHOT.read_at, id: 7, code: null})); assert.match(questions.at(-1), /of Anna \(position 7\)/);
   assert.match(page.text(), /Somebody is using a keypad/);
+
+  // the chosen value is explained, and the list of reactions stays open
+  page = await open(hassWith({get: get({snapshot: SNAPSHOT})}));
+  assert.doesNotMatch(page.text(), /Careful/);
+  page.shadowRoot.all(item => item.attributes?.['aria-label'] === 'Exit delay')[0].listeners.change({target: {value: '4'}});
+  assert.match(page.text(), /Longer\. Careful\./); assert.doesNotMatch(page.text(), /As usual/);
+  page.button('Devices').click(); assert.match(page.text(), /What do the reactions and sections mean\?.*Natural Made for it\. +Section Not split\./);
+  const help = () => page.shadowRoot.all(item => item.tag === 'details')[0];
+  assert.equal(help().open, false); help().listeners.toggle({target: {open: true}});
+  page.button('Codes').click(); assert.equal(help().open, true); assert.match(page.text(), /For codes\./);
 
   // the backup holds what the page shows, and loading it only fills the fields
   hass = hassWith({get: get({snapshot: {...SNAPSHOT, settings: [{...SNAPSHOT.settings[0], value: 4, text: '40 s'}, SNAPSHOT.settings[1]],

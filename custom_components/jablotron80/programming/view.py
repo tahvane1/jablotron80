@@ -12,6 +12,7 @@ from .devices import (
     default_type,
     panel_devices,
 )
+from .explain import reaction_help, value_explanation
 from .registry import (
     PG_CONTROL,
     REACTIONS,
@@ -75,8 +76,14 @@ def describe(cu: JA80CentralUnit, snapshot: PanelSnapshot) -> Dict[str, Any]:
                 "value": value,
                 "text": None if value is None else value_text(record, value, snapshot.settings),
                 "note": _note(cu, record, value),
+                "value_about": None if value is None else value_explanation(record, value, snapshot.settings),
                 "choices": [
-                    {"value": choice, "text": text, "warning": setting_warning(record, choice)}
+                    {
+                        "value": choice,
+                        "text": text,
+                        "about": value_explanation(record, choice, snapshot.settings),
+                        "warning": setting_warning(record, choice),
+                    }
                     for choice, text in setting_choices(record, snapshot.settings).items()
                 ],
             }
@@ -168,6 +175,7 @@ def describe(cu: JA80CentralUnit, snapshot: PanelSnapshot) -> Dict[str, Any]:
         "sections": [{"value": value, "text": text} for value, text in section_choices(1).items()],
         "outputs": [{"value": value, "text": text} for value, text in section_choices(PG_CONTROL).items()],
         "pg_control": PG_CONTROL,
+        "help": {kind: reaction_help(kind, split) for kind in ("device", "code")},
         "device_types": [{"value": value, "text": text} for value, text in DEVICE_TYPES.items()],
         "codes": codes,
         "missing": missing,

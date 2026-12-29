@@ -59,6 +59,9 @@ The panel must be disarmed, and **does not protect the house meanwhile**. Do not
 reported to a monitoring centre, so tell it first. Leaving service mode restarts the panel's yearly inspection reminder.
 Home Assistant knows the service code from the reading.
 
+Below a setting you see what the chosen value does. **What do the reactions and sections mean?** on the **Devices** and
+**Codes** tabs explains those, and what A, B and C mean with the system split of your panel.
+
 **Write to panel** sends the changes of all tabs together, except the schedule. Before writing, Home Assistant reads the
 panel again and stops if somebody changed one of these values at the keypad. Afterwards it reads everything back, and shows
 for each change:

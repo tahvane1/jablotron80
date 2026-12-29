@@ -58,8 +58,8 @@ SCHEDULE_ACTIONS = {
 _SCHEDULE_ACTIONS_PARTIAL = {**SCHEDULE_ACTIONS, 4: "Arm A and B", 5: "Disarm all", 6: "Disarm all"}
 # actions to choose from, by system split
 _SCHEDULE_CHOICES = {0: (0, 1, 2), 1: (0, 1, 2, 3, 4), 2: tuple(SCHEDULE_ACTIONS)}
-_SECTIONS = {1: "A", 2: "B", 3: "C"}
-_OUTPUTS = {1: "PGX", 2: "PGY", 3: "PGX and PGY"}
+SECTIONS = {1: "A", 2: "B", 3: "C"}
+OUTPUTS = {1: "PGX", 2: "PGY", 3: "PGX and PGY"}
 
 
 @dataclass(frozen=True)
@@ -397,7 +397,7 @@ def setting_warning(record: str, value: int) -> Optional[str]:
 
 
 def section_choices(reaction: int) -> Dict[int, str]:
-    return _OUTPUTS if reaction == PG_CONTROL else _SECTIONS
+    return OUTPUTS if reaction == PG_CONTROL else SECTIONS
 
 
 def section_text(reaction: int, section: int) -> Optional[str]:
