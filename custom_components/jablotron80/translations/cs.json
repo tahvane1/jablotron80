@@ -189,7 +189,8 @@
                 "title": "Možnosti",
                 "data_description": {
                     "code_mode": "Společný režim (common): používá nastavený master kód. Je-li zapnuto vyžadování kódu při odjištění, zadává se PIN ručně. Osobní režim (personal): každý účet HA si uloží vlastní existující PIN ústředny; při odjištění se master kód nepoužije jako náhradní.",
-                    "require_code_to_arm": "Nemá vliv, pokud samotná ústředna povoluje zajištění bez kódu."
+                    "require_code_to_arm": "Platí jen pro Home Assistant; v ústředně ani na klávesnicích se nic nemění. Zapnuto: Home Assistant se při zajištění zeptá na kód. Vypnuto: nezeptá se a sám zadá uložený master kód, takže zajistit může každý, kdo tento alarm v Home Assistantu ovládá, i každá automatizace. Nemá vliv, pokud samotná ústředna povoluje zajištění bez kódu.",
+                    "require_code_to_disarm": "Platí jen pro Home Assistant; klávesnice vyžadují k odjištění kód nebo kartu vždy. Zapnuto: Home Assistant se zeptá na kód a ústředna ho ověří. Vypnuto: nezeptá se a sám zadá uložený master kód, takže odjistit může každý, kdo tento alarm v Home Assistantu ovládá, i každá automatizace. V osobním režimu kódů (personal) nemá vliv."
                 },
                 "data": {
                     "encrypt_codes": "Šifrovat uložené kódy",

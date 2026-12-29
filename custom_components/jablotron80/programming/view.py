@@ -44,12 +44,22 @@ def _reaction_and_section(item) -> Dict[str, Optional[str]]:
 
 def _note(cu: JA80CentralUnit, record: str, value: Optional[int]) -> Optional[str]:
     """What a setting means for the options of the integration."""
-    if record == "30" and value == 1 and (cu._options or {}).get(CONFIGURATION_REQUIRE_CODE_TO_ARM, True):
+    if record != "30" or value not in (0, 1):
+        return None
+    asks = (cu._options or {}).get(CONFIGURATION_REQUIRE_CODE_TO_ARM, True)
+    if value == 1:
         return (
             "Home Assistant therefore does not ask for a code either, "
             'although "Require code to arm" is ticked in the integration\'s options.'
+            if asks
+            else None
         )
-    return None
+    if asks:
+        return "Home Assistant asks for a code too."
+    return (
+        "This is the rule for the keypads. Home Assistant does not ask for a code: it enters the stored master code, "
+        'because "Require code to arm" is not ticked in the integration\'s options.'
+    )
 
 
 def describe(cu: JA80CentralUnit, snapshot: PanelSnapshot) -> Dict[str, Any]:

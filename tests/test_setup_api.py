@@ -3,6 +3,7 @@
 import asyncio
 import importlib
 import json
+from pathlib import Path
 import logging
 import sys
 from types import ModuleType, SimpleNamespace
@@ -196,9 +197,19 @@ def test_arming_without_a_code_explains_the_option_it_overrides():
     for options in (None, {}, {"require_code_to_arm": True}):
         unit._options = options
         assert "Require code to arm" in note(1)
-        assert note(0) is None
+        assert note(0) == "Home Assistant asks for a code too."
+        assert note(7) is None
     unit._options = {"require_code_to_arm": False}
     assert note(1) is None
+    assert "enters the stored master code" in note(0)
+
+
+def test_code_options_say_that_they_are_only_for_home_assistant():
+    base = Path("custom_components/jablotron80")
+    for file in (base / "strings.json", *sorted((base / "translations").glob("*.json"))):
+        about = json.loads(file.read_text(encoding="utf-8"))["options"]["step"]["init"]["data_description"]
+        for option in ("require_code_to_arm", "require_code_to_disarm"):
+            assert "Home Assistant" in about[option].split(".")[0].split(";")[0], (file.name, option)
 
 
 def test_only_the_control_panel_device_opens_the_page():
