@@ -299,6 +299,45 @@ def test_failed_reload_is_reported(loaded):
     assert "setup_panel_keep" not in loaded.data[DOMAIN]
 
 
+def test_page_shows_the_names_given_in_home_assistant(loaded, api, monkeypatch):  # noqa: F811
+    from custom_components.jablotron80.programming.devices import given_names
+
+    unit = loaded.data[DOMAIN]["a"][DATA_JABLOTRON]
+    _read(unit, *_dump(6))
+    loaded.call(
+        devices=[{"id": n, "name": f"wired device {n}", "type": "other"} for n in (1, 2, 3)],
+        codes=[{"id": 7, "name": "code 7 user"}],
+    )
+    dr, er = ModuleType("homeassistant.helpers.device_registry"), ModuleType(
+        "homeassistant.helpers.entity_registry"
+    )
+    names = {"JablotronDevice.1": "", "JablotronDevice.2": "Hall sensor", "JablotronCode.7": "Anna"}
+    names["JablotronDevice.1.battery"] = "Battery"
+    dr.async_get = er.async_get = lambda hass: SimpleNamespace(
+        async_get_entity_id=lambda _platform, _domain, unique_id: next(
+            (key for key in names if unique_id.endswith(f".{key}")), None
+        ),
+        async_get=lambda key: SimpleNamespace(name=names[key]),
+    )
+    dr.async_entries_for_config_entry = lambda registry, entry_id: [
+        SimpleNamespace(identifiers={(DOMAIN, 1)}, name_by_user="Smoke detector"),
+        SimpleNamespace(identifiers={(DOMAIN, 3)}, name_by_user=None),
+        SimpleNamespace(identifiers={(DOMAIN, "/dev/x")}, name_by_user="Cable"),
+        SimpleNamespace(identifiers={(DOMAIN, 0)}, name_by_user="Panel"),
+    ]
+    for name, module in (("device_registry", dr), ("entity_registry", er)):
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+        monkeypatch.setattr(sys.modules["homeassistant.helpers"], name, module, raising=False)
+    monkeypatch.setattr(api, "given_names", given_names)
+    connection = Connection()
+    asyncio.run(api.ws_get(loaded, connection, {"id": 1, "type": "x"}))
+    page = connection.result["snapshot"]
+    assert [item["name"] for item in page["devices"]][:4] == [
+        "Smoke detector", "Hall sensor", "wired device 3", "wired device 4",
+    ]  # fmt: skip
+    assert [item["name"] for item in page["codes"]] == ["Anna"]
+
+
 @pytest.mark.parametrize("single_owner", [False, True])
 def test_forgetting_a_device_spares_the_others(monkeypatch, single_owner):
     dr, er = ModuleType("homeassistant.helpers.device_registry"), ModuleType(

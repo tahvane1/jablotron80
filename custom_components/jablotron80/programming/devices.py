@@ -202,14 +202,43 @@ def _with_text_keys(config: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def given_names(hass, entry_id: str, cu: JA80CentralUnit) -> Dict[str, Dict[int, str]]:
+    """Names that the user gave to devices and codes in Home Assistant, by position. The name of a device comes
+    first; a code is no device, so there it is the name of its entity."""
+    from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+    entities = er.async_get(hass)
+
+    def name_of_entity(kind: str, position: int) -> Optional[str]:
+        entity_id = entities.async_get_entity_id("binary_sensor", DOMAIN, _unique_id(cu, kind, position))
+        entity = entities.async_get(entity_id) if entity_id is not None else None
+        return entity.name if entity is not None else None
+
+    devices = {n: name_of_entity(JablotronDevice.__name__, n) for n in configured_devices(cu._config)}
+    for device in dr.async_entries_for_config_entry(dr.async_get(hass), entry_id):
+        for domain, position in (item for item in device.identifiers if len(item) == 2):
+            if domain == DOMAIN and position in devices and device.name_by_user:
+                devices[position] = device.name_by_user
+    codes = {n: name_of_entity(JablotronCode.__name__, n) for n in configured_codes(cu._config)}
+    return {
+        "devices": {n: name for n, name in devices.items() if name},
+        "codes": {n: name for n, name in codes.items() if name},
+    }
+
+
+def _unique_id(cu: JA80CentralUnit, kind: str, position: int) -> str:
+    return f"{DOMAIN}.{cu.serial_port}.{kind}.{position}"
+
+
 def forget_codes(hass, cu: JA80CentralUnit, positions) -> None:
     """Remove the entities of codes that the user took out."""
     from homeassistant.helpers import entity_registry as er
 
     entities = er.async_get(hass)
     for position in positions:
-        unique_id = f"{DOMAIN}.{cu.serial_port}.{JablotronCode.__name__}.{position}"
-        entity_id = entities.async_get_entity_id("binary_sensor", DOMAIN, unique_id)
+        entity_id = entities.async_get_entity_id(
+            "binary_sensor", DOMAIN, _unique_id(cu, JablotronCode.__name__, position)
+        )
         if entity_id is not None:
             entities.async_remove(entity_id)
 

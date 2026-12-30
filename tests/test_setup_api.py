@@ -63,6 +63,8 @@ def api(monkeypatch):
     monkeypatch.delitem(sys.modules, name, raising=False)
     module = importlib.import_module(name)
     module.stub = ws
+    # the registries of Home Assistant do not exist here
+    monkeypatch.setattr(module, "given_names", lambda *args: {"devices": {}, "codes": {}})
     return module
 
 

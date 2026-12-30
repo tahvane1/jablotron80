@@ -46,6 +46,7 @@ class JablotronSetClockButtonEntity(JablotronEntity, ButtonEntity):
     _attr_entity_category = EntityCategory.CONFIG
     # Pressing it takes the panel into maintenance mode, so the user has to decide to have it.
     _attr_entity_registry_enabled_default = False
+    _names_object = False
 
     def __init__(self, cu: JA80CentralUnit, setup: PanelSetup) -> None:
         super().__init__(cu, cu.central_device)

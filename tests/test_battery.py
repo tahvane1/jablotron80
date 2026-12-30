@@ -24,8 +24,11 @@ This lets us import the real ``JablotronBatteryBinarySensor`` and assert against
 its real ``device_class`` / ``is_on`` logic without pulling in Home Assistant.
 """
 
+import asyncio
 import sys
 import types
+
+import pytest
 
 # conftest stubs ``jablotron.py``'s imports but NOT the extra Home Assistant
 # helper modules that ``jablotronHA.py`` (pulled in by ``binary_sensor.py``)
@@ -160,6 +163,29 @@ def test_battery_sensor_is_on_reads_battery_low(event_loop_for_setters):
     assert sensor.is_on is True
     # device_class on the live instance also resolves to BATTERY.
     assert sensor.device_class == bs.BinarySensorDeviceClass.BATTERY
+
+
+@pytest.mark.parametrize(
+    "main, battery, of_device, expected",
+    [
+        (None, "Battery", None, "wired device 1"),
+        ("", "Battery", "Smoke detector", "Smoke detector"),  # the entity is called like its device
+        ("", None, None, "wired device 1"),
+        ("Kitchen", "Battery", "Smoke detector", "Kitchen"),
+    ],
+)
+def test_name_of_the_battery_sensor_is_not_the_name_of_the_device(main, battery, of_device, expected):
+    device = jablotron.JablotronDevice(1)
+    device.name = "wired device 1"
+    for entity, name in (
+        (bs.JablotronDeviceSensorEntity(device, None), main),
+        (JablotronBatteryBinarySensor(device, None), battery),
+    ):
+        entity.registry_entry = types.SimpleNamespace(name=name)
+        entity.device_entry = types.SimpleNamespace(name_by_user=of_device)
+        entity.async_write_ha_state = lambda: None
+        asyncio.run(entity.async_added_to_hass())
+    assert device.name == expected
 
 
 def test_battery_sensor_entity_category_is_diagnostic():

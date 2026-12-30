@@ -27,6 +27,7 @@ from .devices import (
     default_code_name,
     forget_codes,
     forget_devices,
+    given_names,
     panel_devices,
     refreshed_config,
     store_config,
@@ -67,11 +68,14 @@ def _titles(panels):
     ]
 
 
-def _snapshot(runtime):
+def _snapshot(hass, runtime, entry_id: str):
     snapshot = runtime[DATA_PANEL_SETUP].snapshot
     if snapshot is None:
         return None
     described = describe(runtime[DATA_JABLOTRON], snapshot)
+    for kind, names in given_names(hass, entry_id, runtime[DATA_JABLOTRON]).items():
+        for item in described[kind]:
+            item["name"] = names.get(item["id"], item["name"])
     described["clock_minutes_off"] = None
     if snapshot.clock is not None:
         local = dt_util.as_local(snapshot.read_at).replace(tzinfo=None)
@@ -101,7 +105,7 @@ async def ws_get(hass, connection, msg):
             "panels": _titles(panels),
             "entry_id": entry_id,
             "busy": runtime is not None and runtime[DATA_PANEL_SETUP].busy,
-            "snapshot": None if runtime is None else _snapshot(runtime),
+            "snapshot": None if runtime is None else _snapshot(hass, runtime, entry_id),
             "texts": None if runtime is None else _texts(runtime),
         },
     )
@@ -116,7 +120,7 @@ async def ws_read(hass, connection, msg):
     async def read(runtime):
         await runtime[DATA_PANEL_SETUP].read(with_texts=True)
         await _remember(hass, runtime, msg["entry_id"])
-        return {"snapshot": _snapshot(runtime), "texts": _texts(runtime)}
+        return {"snapshot": _snapshot(hass, runtime, msg["entry_id"]), "texts": _texts(runtime)}
 
     await _run(hass, connection, msg, read)
 
@@ -165,14 +169,14 @@ def _with_sent_texts(config, sent_texts):
 
 async def _applied(hass, runtime, entry_id: str, applied: ApplyResult):
     await _remember(hass, runtime, entry_id)
-    return _answer(runtime, applied)
+    return _answer(hass, runtime, entry_id, applied)
 
 
-def _answer(runtime, applied: ApplyResult):
+def _answer(hass, runtime, entry_id: str, applied: ApplyResult):
     return {
         "results": applied.results,
         "problem": None if applied.problem is None else str(applied.problem),
-        "snapshot": _snapshot(runtime),
+        "snapshot": _snapshot(hass, runtime, entry_id),
     }
 
 
@@ -406,9 +410,8 @@ async def ws_choose(hass, connection, msg):
         known_codes = old_codes | {n for n, item in snapshot.codes.items() if item.has_code or item.has_card}
         if set(devices or ()) - known_devices or set(codes or ()) - known_codes:
             raise SetupError("no_such_device")
-        return _answer(
-            await _store_choice(hass, runtime, entry_id, devices, codes), ApplyResult({"choice": "saved"})
-        )
+        runtime = await _store_choice(hass, runtime, entry_id, devices, codes)
+        return _answer(hass, runtime, entry_id, ApplyResult({"choice": "saved"}))
 
     await _run(hass, connection, msg, choose)
 
@@ -459,7 +462,7 @@ class PanelCodeView(HomeAssistantView):
         await _remember(self._hass, runtime, entry_id)
         if code == REMOVE_CODE and applied.results == {"code": "saved"}:
             runtime = await self._forget(runtime, entry_id, position, applied)
-        return _answer(runtime, applied)
+        return _answer(self._hass, runtime, entry_id, applied)
 
     async def _forget(self, runtime, entry_id: str, position: int, applied: ApplyResult):
         """The panel has removed the code, so Home Assistant does not need it any more either."""
