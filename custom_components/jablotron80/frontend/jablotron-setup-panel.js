@@ -721,7 +721,7 @@ class JablotronSetupPanel extends HTMLElement {
     if (this._snapshot) main.append(this._content());
     const header = el('header', {},
       el('button', {type: 'button', 'aria-label': 'Back', textContent: '←', click: () => window.history.back()}),
-      el('h1', {textContent: 'Alarm panel setup'}));
+      el('h1', {textContent: 'Jablotron 80 alarm panel setup'}));
     this.shadowRoot.replaceChildren(el('style', {textContent: STYLE}), header, main);
   }
 }

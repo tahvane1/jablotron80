@@ -460,7 +460,7 @@ With automatic queries disabled:
 Use this setting for alarm status and control when continuous detector monitoring
 is not needed. This change does not alter the panel's own detector or alarm operation.
 
-### Alarm panel setup
+### Jablotron 80 alarm panel setup
 
 Administrators can read and change the settings, clock, arming schedule, devices and user codes stored in the control panel: open the device
 **JA-80K** and press **Visit**, or follow the link at the top of the integration's options. See [PANEL-SETUP.md](PANEL-SETUP.md).
@@ -480,7 +480,7 @@ control panel or at its keypads.
 - Keyfobs and the panel's schedule arm and disarm without a code, whatever these options say.
 - With an option on, automations have to give a code.
 - If the panel's own setting *Arm without a code* is on, **Require code to arm** has no effect: nobody needs a code to arm.
-  You can change that setting on the [Alarm panel setup](PANEL-SETUP.md) page.
+  You can change that setting on the [Jablotron 80 alarm panel setup](PANEL-SETUP.md) page.
 - With the code mode `personal`, **Require code to disarm** has no effect. See [USER-CODES.md](USER-CODES.md).
 
 ### Account-scoped disarm codes

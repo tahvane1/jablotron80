@@ -1,6 +1,6 @@
-# Alarm panel setup
+# Jablotron 80 alarm panel setup
 
-The page **Alarm panel setup** is for administrators. It shows and changes what is stored in the control panel: settings,
+The page **Jablotron 80 alarm panel setup** is for administrators. It shows and changes what is stored in the control panel: settings,
 the clock and the arming schedule, devices, reactions and user codes. It also chooses which of the panel's devices and
 codes Home Assistant has.
 
@@ -12,16 +12,16 @@ Other panels and firmware versions may differ, so compare important values with 
 Go to **Settings > Devices & services > Jablotron 80**, then either:
 
 - open the device **JA-80K** and press **Visit** (Home Assistant chooses this word), or
-- press the gear of the installation and follow the link **Alarm panel setup** at the top of the options.
+- press the gear of the installation and follow the link **Jablotron 80 alarm panel setup** at the top of the options.
 
 <img src="examples/setup_page_device.png" alt="The Visit button on the page of the JA-80K device" width="700"/>
 
 With several installations the gear opens the page of its own installation. **Visit** opens the first one, and a list on the
 page lets you choose another. Installations with the same name show their serial port too. To give them better names, rename them under **Settings > Devices & services > Jablotron 80**.
 
-<img src="examples/setup_page_settings.png" alt="Settings on the alarm panel setup page" width="700"/>
+<img src="examples/setup_page_settings.png" alt="Settings on the Jablotron 80 alarm panel setup page" width="700"/>
 
-<img src="examples/setup_page_devices.png" alt="Devices on the alarm panel setup page" width="700"/>
+<img src="examples/setup_page_devices.png" alt="Devices on the Jablotron 80 alarm panel setup page" width="700"/>
 
 The names and values in the pictures are made up.
 
@@ -53,7 +53,7 @@ Every change needs a reading first. The buttons that write the changes of a tab 
 | Add a wireless device by its production code, or remove one | Devices | service |
 | Set, replace or remove a user's code | Codes | none, only disarmed |
 
-<img src="examples/setup_page_schedule.png" alt="Clock and schedule on the alarm panel setup page" width="700"/>
+<img src="examples/setup_page_schedule.png" alt="Clock and schedule on the Jablotron 80 alarm panel setup page" width="700"/>
 
 The panel must be disarmed, and **does not protect the house meanwhile**. Do not use the keypads. **Service mode** may also be
 reported to a monitoring centre, so tell it first. Leaving service mode restarts the panel's yearly inspection reminder.
@@ -112,7 +112,7 @@ The **Keypad texts** tab shows the texts of the keypads. This works only with a 
 **Read from panel** also asks the panel for these texts; **Read keypad texts** asks for them again.
 It is experimental: the format comes from analysing OLink, so please check the texts against your keypad.
 
-<img src="examples/setup_page_texts.png" alt="Keypad texts on the alarm panel setup page" width="700"/>
+<img src="examples/setup_page_texts.png" alt="Keypad texts on the Jablotron 80 alarm panel setup page" width="700"/>
 
 To change texts, edit them and press **Write texts to panel**. **Use the names of Home Assistant** fills in the names of the
 devices and users that Home Assistant has, in capital letters. Latin letters lose their accents there.

@@ -3,7 +3,7 @@
 		"step": {
 			"user": {
 				"title": "Jablotron 80",
-				"description": "Enter the master code. The panel must be disarmed. Its devices are found automatically and can be changed later on the page Alarm panel setup.",
+				"description": "Enter the master code. The panel must be disarmed. Its devices are found automatically and can be changed later on the page Jablotron 80 alarm panel setup.",
 				"data": {
 					"serial_port": "Serial port",
 					"password": "Master code",
@@ -187,7 +187,7 @@
 		"step": {
 			"init": {
 				"title": "Options",
-				"description": "**[Alarm panel setup]({setup_url})** shows the settings stored in the control panel.\n\nDisable automatic detector queries for alarm-only operation. Detector states may be incomplete or stale; inactive does not confirm closed or clear. Alarm state and commands remain available. The manual Query button still works and may beep on the keypad.",
+				"description": "**[Jablotron 80 alarm panel setup]({setup_url})** shows the settings stored in the control panel.\n\nDisable automatic detector queries for alarm-only operation. Detector states may be incomplete or stale; inactive does not confirm closed or clear. Alarm state and commands remain available. The manual Query button still works and may beep on the keypad.",
 				"data_description": {
 					"code_mode": "common: use the configured master code (manual PIN if Require code to disarm is enabled). personal: each HA account saves its own existing panel PIN; no master-code fallback when disarming.",
 					"require_code_to_arm": "Only for Home Assistant; nothing in the control panel or at its keypads changes. On: Home Assistant asks for a code to arm. Off: it does not ask, and enters the stored master code itself, so everybody who can use this alarm in Home Assistant, and every automation, can arm. No effect if the panel's own setting \"Arm without a code\" is on: then nobody needs a code to arm.",
