@@ -26,8 +26,6 @@ RECONNECT_BACKOFF_SECONDS = 5
 # keypad beeps (0xA0-0xAF) that we did not cause ourselves mean somebody is using a keypad, so no
 # automatic query is started or sent until the bus has been free of them for this long.
 KEYPAD_HOLDOFF_SECONDS = 10.0
-# How many records a key of the setup waits for a status of the panel. After that it is sent anyway.
-STATUS_WAIT_RECORDS = 20
 # For this long after one of our own key presses, a frame with that same key is taken as its echo and a
 # beep as the panel's answer to it. Any other key is somebody else's, however recently we wrote.
 OWN_KEYPRESS_ECHO_SECONDS = 2.0
@@ -1270,6 +1268,9 @@ class JablotronConnectionHID(JablotronConnection):
 
 class JablotronConnectionSerial(JablotronConnection):
 
+    # How many records a key of the setup waits for a status of the panel. After that it is sent anyway.
+    STATUS_WAIT_RECORDS = 20
+
     async def connect(self) -> None:
         LOGGER.info(f"Connecting to JA80 via Serial using {self._device}...")
 
@@ -1332,7 +1333,7 @@ class JablotronConnectionSerial(JablotronConnection):
         return ret_val
 
     async def _wait_for_status(self, send_cmd: JablotronCommand) -> None:
-        for _ in range(STATUS_WAIT_RECORDS):
+        for _ in range(self.STATUS_WAIT_RECORDS):
             if send_cmd.cancelled or self._connection is None:
                 return
             records = await self._read_data()
