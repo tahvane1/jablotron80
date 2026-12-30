@@ -3,17 +3,16 @@
 		"step": {
 			"user": {
 				"title": "Jablotron 80",
-				"description": "Insert Master code. To setup devices, tick box and select number of wired devices, wireless devices will be found automatically",
+				"description": "Enter the master code. The panel must be disarmed. Its devices are found automatically and can be changed later on the page Jablotron 80 alarm panel setup.",
 				"data": {
 					"serial_port": "Serial port",
 					"password": "Master code",
-					"cable_model": "Cable model",
-					"number_of_wired_devices": "Number of wired devices"
+					"cable_model": "Cable model"
 				}
 			},
 			"devices": {
 				"title": "Jablotron 80 / Devices",
-				"description": "Please confirm type and optionally override the default name for each device",
+				"description": "Check the type of each device, and change its name if you like. Choose \"Empty\" for wired inputs that are not used; they are not added.",
 				"data": {
 					"device_001_name":"Device 1",
 					"device_002_name":"Device 2",
@@ -188,9 +187,11 @@
 		"step": {
 			"init": {
 				"title": "Options",
-				"description": "Disable automatic detector queries for alarm-only operation. Detector states may be incomplete or stale; inactive does not confirm closed or clear. Alarm state and commands remain available. The manual Query button still works and may beep on the keypad.",
+				"description": "**[Jablotron 80 alarm panel setup]({setup_url})** shows the settings stored in the control panel.\n\nDisable automatic detector queries for alarm-only operation. Detector states may be incomplete or stale; inactive does not confirm closed or clear. Alarm state and commands remain available. The manual Query button still works and may beep on the keypad.",
 				"data_description": {
-					"code_mode": "common: use the configured master code (manual PIN if Require code to disarm is enabled). personal: each HA account saves its own existing panel PIN; no master-code fallback when disarming."
+					"code_mode": "common: use the configured master code (manual PIN if Require code to disarm is enabled). personal: each HA account saves its own existing panel PIN; no master-code fallback when disarming.",
+					"require_code_to_arm": "Only for Home Assistant; nothing in the control panel or at its keypads changes. On: Home Assistant asks for a code to arm. Off: it does not ask, and enters the stored master code itself, so everybody who can use this alarm in Home Assistant, and every automation, can arm. No effect if the panel's own setting \"Arm without a code\" is on: then nobody needs a code to arm.",
+					"require_code_to_disarm": "Only for Home Assistant; the panel's keypads always need a code or card to disarm. On: Home Assistant asks for a code, and the panel checks it. Off: it does not ask, and enters the stored master code itself, so everybody who can use this alarm in Home Assistant, and every automation, can disarm. No effect with code mode \"personal\"."
 				},
 				"data": {
 					"encrypt_codes": "Encrypt stored codes",
@@ -204,6 +205,12 @@
 					"query_detector_activity": "Automatically query detector activity (may beep on keypad)"
 				}
 			}
+		}
+	},
+	"issues": {
+		"panel_in_mode": {
+			"title": "Alarm panel is in service or maintenance mode",
+			"description": "The alarm does not protect the house in this mode. Press # on the keypad until the normal display returns."
 		}
 	}
 }

@@ -18,7 +18,12 @@ CABLE_MODEL_JA80T = "JA_80T"
 CABLE_MODELS = {CABLE_MODEL_JA82T: "JA-82T", CABLE_MODEL_JA80T: "JA-80T"}
 DATA_JABLOTRON = "jablotron"
 DATA_OPTIONS_UPDATE_UNSUBSCRIBER = "options_update_unsubscriber"
+DATA_PANEL_SETUP = "panel_setup"
+DATA_KEEP_PANEL = "setup_panel_keep"
+SETUP_PANEL_PATH = "jablotron80-setup"
 CONFIGURATION_CENTRAL_SETTINGS = "settings"
+# texts that were sent to the keypads; it exists only if no communicator stores them
+CONFIGURATION_KEYPAD_TEXTS = "keypad_texts"
 CONFIGURATION_DEVICES = "devices"
 CONFIGURATION_CODES = "codes"
 CONFIGURATION_SERIAL_PORT = "serial_port"

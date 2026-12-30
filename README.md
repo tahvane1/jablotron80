@@ -469,6 +469,29 @@ With automatic queries disabled:
 Use this setting for alarm status and control when continuous detector monitoring
 is not needed. This change does not alter the panel's own detector or alarm operation.
 
+### Jablotron 80 alarm panel setup
+
+Administrators can read and change the settings, clock, arming schedule, devices and user codes stored in the control panel: open the device
+**JA-80K** and press **Visit**, or follow the link at the top of the integration's options. See [PANEL-SETUP.md](PANEL-SETUP.md).
+
+### When a code is needed
+
+The options **Require code to arm** and **Require code to disarm** belong to Home Assistant only. They change nothing in the
+control panel or at its keypads.
+
+| | Keypads of the panel | Home Assistant, option on (default) | Home Assistant, option off |
+|---|---|---|---|
+| **Arm** | The panel's own setting *Arm without a code* decides | Asks for a code | Does not ask, and enters the stored master code itself |
+| **Disarm** | Always needs a code or card | Asks for a code, and the panel checks it | Does not ask, and enters the stored master code itself |
+
+- With an option off, everybody who can use the alarm entity in Home Assistant can arm or disarm, and so can every automation,
+  voice assistant and wall tablet. The panel records the master code as the one that was used.
+- Keyfobs and the panel's schedule arm and disarm without a code, whatever these options say.
+- With an option on, automations have to give a code.
+- If the panel's own setting *Arm without a code* is on, **Require code to arm** has no effect: nobody needs a code to arm.
+  You can change that setting on the [Jablotron 80 alarm panel setup](PANEL-SETUP.md) page.
+- With the code mode `personal`, **Require code to disarm** has no effect. See [USER-CODES.md](USER-CODES.md).
+
 ### Account-scoped disarm codes
 
 See [USER-CODES.md](USER-CODES.md) for the common/personal mode option,

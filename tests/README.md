@@ -50,6 +50,7 @@ python3 -m venv .venv
 .venv/bin/python -m pip install pytest pyserial voluptuous cryptography
 .venv/bin/python -m pytest -v
 node tests/test_user_code_card.cjs
+node tests/test_setup_panel.cjs
 ```
 
 ## Account-scoped codes and encryption

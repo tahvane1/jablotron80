@@ -11,11 +11,13 @@ from homeassistant.core import callback
 LOGGER = logging.getLogger(__name__)
 from .jablotron import (
     JA80CentralUnit,
-    JablotronConstants,
     JablotronDevice,
     JablotronCode,
 )
+from .programming.devices import default_type, device_config
 from .const import (
+    DEVICE_EMPTY,
+    SETUP_PANEL_PATH,
     CONFIGURATION_CODE_MODE,
     CODE_MODE_COMMON,
     CODE_MODE_PERSONAL,
@@ -30,21 +32,10 @@ from .const import (
     CABLE_MODELS,
     CABLE_MODEL,
     DEFAULT_CABLE_MODEL,
-    DEVICE_CONTROL_PANEL,
-    DEVICE_KEY_FOB,
-    DEVICE_MOTION_DETECTOR,
-    DEVICE_OTHER,
-    DEVICE_SIREN_INDOOR,
-    DEVICE_SIREN_OUTDOOR,
     DOMAIN,
     DEFAULT_SERIAL_PORT,
-    MAX_NUMBER_OF_WIRED_DEVICES,
-    MIN_NUMBER_OF_WIRED_DEVICES,
     NAME,
     DEVICES,
-    DEVICE_DOOR_OPENING_DETECTOR,
-    DEVICE_KEYPAD,
-    DEVICE_SMOKE_DETECTOR,
     DEVICE_CONFIGURATION_REQUIRE_CODE_TO_ARM,
     DEVICE_CONFIGURATION_SYSTEM_MODE,
     CONFIGURATION_REQUIRE_CODE_TO_ARM,
@@ -93,7 +84,6 @@ class Jablotron80ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 CABLE_MODEL: cables_by_names[user_input[CABLE_MODEL]],
                 CONFIGURATION_SERIAL_PORT: user_input[CONFIGURATION_SERIAL_PORT],
                 CONFIGURATION_PASSWORD: user_input[CONFIGURATION_PASSWORD],
-                CONFIGURATION_NUMBER_OF_WIRED_DEVICES: user_input[CONFIGURATION_NUMBER_OF_WIRED_DEVICES],
             }
             cu = JA80CentralUnit(None, self._config, None)
             try:
@@ -113,12 +103,13 @@ class Jablotron80ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if result:
                 self._devices = cu.devices
                 self._codes = cu.codes
-                if result and user_input[CONFIGURATION_NUMBER_OF_WIRED_DEVICES] == 0:
-                    if len(self._codes) == 0:
-                        return self.async_create_entry(title=NAME, data=self._config)
-                    return await self.async_step_codes()
-                else:
+                # Counted by the panel itself; nobody has to know it.
+                self._config[CONFIGURATION_NUMBER_OF_WIRED_DEVICES] = cu._max_number_of_wired_devices
+                if self._devices:
                     return await self.async_step_devices()
+                if self._codes:
+                    return await self.async_step_codes()
+                return self.async_create_entry(title=NAME, data=self._config)
             else:
                 errors["base"] = "settings_unavailable"
                 LOGGER.error("Could not read settings!")
@@ -139,13 +130,6 @@ class Jablotron80ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     ),
                     vol.Required(CONFIGURATION_SERIAL_PORT, default=DEFAULT_SERIAL_PORT): str,
                     vol.Required(CONFIGURATION_PASSWORD): str,
-                    vol.Optional(
-                        CONFIGURATION_NUMBER_OF_WIRED_DEVICES,
-                        default=MIN_NUMBER_OF_WIRED_DEVICES,
-                    ): vol.All(
-                        vol.Coerce(int),
-                        vol.Range(min=0, max=MAX_NUMBER_OF_WIRED_DEVICES),
-                    ),
                 }
             ),
             errors=errors,
@@ -159,13 +143,7 @@ class Jablotron80ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
                 devices = {}
                 for device in self._devices:
-                    devices[device.id] = {
-                        "serial_number": device.serial_number,
-                        "reaction": device.reaction,
-                        "zone": device.zone.id if device.zone is not None else "None",
-                        "model": device.model,
-                        "manufacturer": device.manufacturer,
-                    }
+                    devices[device.id] = device_config(device)
                 for input in sorted(user_input):
                     parts = input.split("_")
                     if parts[0] == "device" and (parts[2] == "name" or parts[2] == "type"):
@@ -174,7 +152,9 @@ class Jablotron80ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         else:
                             devices[int(parts[1])][parts[2]] = user_input[input]
 
-                self._config[CONFIGURATION_DEVICES] = devices
+                self._config[CONFIGURATION_DEVICES] = {
+                    key: value for key, value in devices.items() if value["type"] != DEVICE_EMPTY
+                }
                 if len(self._codes) == 0:
                     return self.async_create_entry(title=NAME, data=self._config)
                 return await self.async_step_codes()
@@ -190,24 +170,7 @@ class Jablotron80ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
             LOGGER.debug(f"{device.id}")
 
-            if device.is_keypad:
-                default_device = DEVICES[DEVICE_KEYPAD]
-            elif device.reaction == JablotronConstants.REACTION_FIRE_ALARM:
-                default_device = DEVICES[DEVICE_SMOKE_DETECTOR]
-            elif device.is_motion:
-                default_device = DEVICES[DEVICE_MOTION_DETECTOR]
-            elif device.is_keyfob:
-                default_device = DEVICES[DEVICE_KEY_FOB]
-            elif device.is_central_unit:
-                default_device = DEVICES[DEVICE_CONTROL_PANEL]
-            elif device.is_outdoor_siren:
-                default_device = DEVICES[DEVICE_SIREN_OUTDOOR]
-            elif device.is_indoor_siren:
-                default_device = DEVICES[DEVICE_SIREN_INDOOR]
-            elif device.is_door:
-                default_device = DEVICES[DEVICE_DOOR_OPENING_DETECTOR]
-            else:
-                default_device = DEVICES[DEVICE_OTHER]
+            default_device = DEVICES[default_type(device)]
             fields[vol.Required("device_{:03}_type".format(device.id), default=default_device)] = vol.In(
                 list(DEVICES.values())
             )
@@ -303,6 +266,9 @@ class JablotronOptionsFlow(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="init",
             errors=errors,
+            description_placeholders={
+                "setup_url": f"/{SETUP_PANEL_PATH}?entry_id={self._config_entry.entry_id}"
+            },
             data_schema=vol.Schema(
                 {
                     vol.Optional(

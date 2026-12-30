@@ -1,6 +1,8 @@
 """Exercise real options-flow migration using lightweight HA interfaces."""
 import importlib
+import json
 import sys
+from pathlib import Path
 from types import SimpleNamespace, ModuleType
 from copy import deepcopy
 from unittest.mock import AsyncMock
@@ -109,6 +111,17 @@ def test_default_path_comes_from_ha_config_and_is_not_docker_specific(flow):
     assert legacy['encrypt_codes'] is False
     assert legacy['require_code_to_disarm'] is True
     assert legacy['require_code_to_arm'] is True
+
+
+def test_options_link_to_the_setup_page_of_this_installation(flow):
+    f, *_ = flow
+    form = run(f.async_step_init())
+    assert form['description_placeholders'] == {'setup_url': '/jablotron80-setup?entry_id=panel1'}
+    folder = Path('custom_components/jablotron80')
+    for file in (folder / 'strings.json', *(folder / 'translations').glob('*.json')):
+        step = json.loads(file.read_text())['options']['step']['init']
+        assert ']({setup_url})' in step['description'], file
+        assert step['data_description']['require_code_to_arm'], file
 
 
 @pytest.mark.parametrize('mode', ['common', 'personal'])

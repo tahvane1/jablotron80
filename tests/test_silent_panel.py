@@ -102,6 +102,13 @@ def test_setup_entry_asks_home_assistant_to_retry(ports, monkeypatch):
     class ConfigEntryNotReady(Exception):
         pass
 
+    class ModeWarning:
+        def __init__(self, hass, entry_id):
+            pass
+
+        def panel_state(self, state):
+            pass
+
     async def nothing(*_):
         pass
 
@@ -114,7 +121,9 @@ def test_setup_entry_asks_home_assistant_to_retry(ports, monkeypatch):
     package = "custom_components.jablotron80"
     for name, content in {
         f"{package}.user_code_api": {"async_setup_user_codes": nothing},
-        f"{package}.frontend": {"async_setup_frontend": nothing},
+        f"{package}.frontend": {"async_setup_frontend": nothing, "async_setup_panel": nothing},
+        f"{package}.programming.api": {"async_setup_api": lambda hass: None},
+        f"{package}.programming.warning": {"ModeWarning": ModeWarning},
         f"{package}.credentials": {
             "async_prepare_entry": prepare,
             "decoded_config": lambda data, _: data,
@@ -189,7 +198,7 @@ USER_INPUT = {
     CABLE_MODEL: "JA-80T",
     CONFIGURATION_SERIAL_PORT: "/dev/null",
     CONFIGURATION_PASSWORD: "1234",
-    CONFIGURATION_NUMBER_OF_WIRED_DEVICES: 4,
+
 }
 
 

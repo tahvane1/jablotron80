@@ -3,17 +3,16 @@
 		"step": {
 			"user": {
 				"title": "Jablotron 80",
-				"description": "Insérez le code administrateur. Pour configurer les appareils, cochez la case et sélectionnez le nombre d'appareils filaires, les appareils sans fil seront trouvés automatiquement",
+				"description": "Saisissez le code maître. La centrale doit être désarmée. Ses appareils sont détectés automatiquement et peuvent être modifiés plus tard sur la page Configuration de la centrale.",
 				"data": {
 					"serial_port": "Port série",
 					"password": "Code administareur",
-					"cable_model": "Modele de cables",
-					"number_of_wired_devices": "Nobres d'appareils filaires"
+					"cable_model": "Modele de cables"
 				}
 			},
 			"devices": {
 				"title": "Jablotron 80 / Devices",
-				"description": "Veuillez confirmer le type et éventuellement remplacer le nom par défaut de chaque appareil",
+				"description": "Vérifiez le type de chaque appareil et modifiez son nom si besoin. Choisissez « Empty » pour les entrées filaires inutilisées ; elles ne seront pas ajoutées.",
 				"data": {
 					"device_001_name":"Device 1",
 					"device_002_name":"Device 2",
@@ -188,9 +187,11 @@
 		"step": {
 			"init": {
 				"title": "Options",
-				"description": "Désactivez les requêtes automatiques des détecteurs pour utiliser uniquement les fonctions d’alarme. Les états des détecteurs peuvent être incomplets ou obsolètes ; un état inactif ne garantit ni la fermeture ni l’absence de détection. L’état de l’alarme et les commandes restent disponibles. Le bouton de requête manuelle fonctionne toujours et peut provoquer un bip sur le clavier.",
+				"description": "**[Configuration de la centrale]({setup_url})** affiche les réglages enregistrés dans la centrale.\n\nDésactivez les requêtes automatiques des détecteurs pour utiliser uniquement les fonctions d’alarme. Les états des détecteurs peuvent être incomplets ou obsolètes ; un état inactif ne garantit ni la fermeture ni l’absence de détection. L’état de l’alarme et les commandes restent disponibles. Le bouton de requête manuelle fonctionne toujours et peut provoquer un bip sur le clavier.",
 				"data_description": {
-					"code_mode": "common : utilise le code maître configuré (saisie manuelle du code si « Exiger un code pour désarmer » est activé). personal : chaque compte HA enregistre son propre code existant de la centrale ; aucun recours au code maître lors du désarmement."
+					"code_mode": "common : utilise le code maître configuré (saisie manuelle du code si « Exiger un code pour désarmer » est activé). personal : chaque compte HA enregistre son propre code existant de la centrale ; aucun recours au code maître lors du désarmement.",
+					"require_code_to_arm": "Concerne uniquement Home Assistant ; rien ne change dans la centrale ni sur ses claviers. Activé : Home Assistant demande un code pour armer. Désactivé : il ne demande rien et saisit lui-même le code maître enregistré ; toute personne pouvant utiliser cette alarme dans Home Assistant, et toute automatisation, peut donc armer. Sans effet tant que la centrale elle-même permet l’armement sans code.",
+					"require_code_to_disarm": "Concerne uniquement Home Assistant ; les claviers de la centrale exigent toujours un code ou une carte pour désarmer. Activé : Home Assistant demande un code, que la centrale vérifie. Désactivé : il ne demande rien et saisit lui-même le code maître enregistré ; toute personne pouvant utiliser cette alarme dans Home Assistant, et toute automatisation, peut donc désarmer. Sans effet en mode de code personal."
 				},
 				"data": {
 					"encrypt_codes": "Chiffrer les codes enregistrés",
@@ -204,6 +205,12 @@
 					"query_detector_activity": "Interroger automatiquement l’activité des détecteurs (peut provoquer un bip sur le clavier)"
 				}
 			}
+		}
+	},
+	"issues": {
+		"panel_in_mode": {
+			"title": "La centrale est en mode service ou maintenance",
+			"description": "L'alarme ne protège pas la maison dans ce mode. Appuyez sur # sur le clavier jusqu'au retour de l'affichage normal."
 		}
 	}
 }

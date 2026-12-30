@@ -3,17 +3,16 @@
         "step": {
             "user": {
                 "title": "Jablotron 80",
-                "description": "Zadejte master kód ústředny. Pro nastavení zařízení zaškrtněte příslušné pole a vyberte počet drátových zařízení. Bezdrátová zařízení budou nalezena automaticky.",
+                "description": "Zadejte master kód ústředny. Ústředna musí být odjištěna. Zařízení budou nalezena automaticky a lze je později změnit na stránce Nastavení ústředny.",
                 "data": {
                     "serial_port": "Sériový port",
                     "password": "Master kód",
-                    "cable_model": "Model kabelu",
-                    "number_of_wired_devices": "Počet drátových zařízení"
+                    "cable_model": "Model kabelu"
                 }
             },
             "devices": {
                 "title": "Jablotron 80 / Zařízení",
-                "description": "Potvrďte typ každého zařízení. Případně upravte jeho výchozí název.",
+                "description": "Zkontrolujte typ každého zařízení, případně upravte jeho název. U nepoužitých drátových vstupů zvolte „Empty“; nebudou přidány.",
                 "data": {
                     "device_001_name": "Zařízení 1",
                     "device_002_name": "Zařízení 2",
@@ -189,7 +188,9 @@
             "init": {
                 "title": "Možnosti",
                 "data_description": {
-                    "code_mode": "Společný režim (common): používá nastavený master kód. Je-li zapnuto vyžadování kódu při odjištění, zadává se PIN ručně. Osobní režim (personal): každý účet HA si uloží vlastní existující PIN ústředny; při odjištění se master kód nepoužije jako náhradní."
+                    "code_mode": "Společný režim (common): používá nastavený master kód. Je-li zapnuto vyžadování kódu při odjištění, zadává se PIN ručně. Osobní režim (personal): každý účet HA si uloží vlastní existující PIN ústředny; při odjištění se master kód nepoužije jako náhradní.",
+                    "require_code_to_arm": "Platí jen pro Home Assistant; v ústředně ani na klávesnicích se nic nemění. Zapnuto: Home Assistant se při zajištění zeptá na kód. Vypnuto: nezeptá se a sám zadá uložený master kód, takže zajistit může každý, kdo tento alarm v Home Assistantu ovládá, i každá automatizace. Nemá vliv, pokud samotná ústředna povoluje zajištění bez kódu.",
+                    "require_code_to_disarm": "Platí jen pro Home Assistant; klávesnice vyžadují k odjištění kód nebo kartu vždy. Zapnuto: Home Assistant se zeptá na kód a ústředna ho ověří. Vypnuto: nezeptá se a sám zadá uložený master kód, takže odjistit může každý, kdo tento alarm v Home Assistantu ovládá, i každá automatizace. V osobním režimu kódů (personal) nemá vliv."
                 },
                 "data": {
                     "encrypt_codes": "Šifrovat uložené kódy",
@@ -202,11 +203,17 @@
                     "verbose_connection_logging": "Podrobné protokolování připojení",
                     "query_detector_activity": "Automaticky dotazovat aktivitu čidel (může způsobit pípání klávesnice)"
                 },
-                "description": "Pro sledování a ovládání alarmu bez automatického dotazování čidel vypněte příslušnou volbu. Stavy čidel mohou být neúplné nebo zastaralé; neaktivní stav nepotvrzuje zavřené dveře ani nepřítomnost kouře. Stav alarmu a jeho ovládání zůstávají dostupné. Tlačítko ručního dotazu nadále funguje a může způsobit pípání klávesnice."
+                "description": "**[Nastavení ústředny]({setup_url})** zobrazí nastavení uložená v ústředně.\n\nPro sledování a ovládání alarmu bez automatického dotazování čidel vypněte příslušnou volbu. Stavy čidel mohou být neúplné nebo zastaralé; neaktivní stav nepotvrzuje zavřené dveře ani nepřítomnost kouře. Stav alarmu a jeho ovládání zůstávají dostupné. Tlačítko ručního dotazu nadále funguje a může způsobit pípání klávesnice."
             }
         },
         "error": {
             "credentials_unavailable": "Kódy se nepodařilo načíst, dešifrovat nebo převést. Zkontrolujte původní klíč, absolutní cestu k souboru, oprávnění pouze pro vlastníka a úložiště. Nastavení nebylo použito."
         }
+    },
+  "issues": {
+    "panel_in_mode": {
+      "title": "Ústředna je v servisním režimu nebo režimu údržby",
+      "description": "Alarm v tomto režimu nechrání dům. Tiskněte # na klávesnici, dokud se nevrátí běžné zobrazení."
     }
+  }
 }

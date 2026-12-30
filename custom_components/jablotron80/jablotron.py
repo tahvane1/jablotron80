@@ -65,8 +65,10 @@ if __name__ == "__main__":
         CABLE_MODEL_JA80T,
     )
     import hid_identity
+    from errors import JablotronException
 else:
     from . import hid_identity
+    from .errors import JablotronException
     from .const import (
         CONFIGURATION_SERIAL_PORT,
         CONFIGURATION_NUMBER_OF_WIRED_DEVICES,
@@ -213,6 +215,29 @@ class JablotronConstants:
         # 0x09 = Set / Unset,
         0x09: REACTION_SET_UNSET,
     }
+
+
+# first two of the six hexadecimal digits of the serial number
+_WIRELESS_MODELS = {
+    "48": "JA-81F",  # wireless keypad
+    "7e": "JA-80W",  # motion
+    "6e": "JA-86P",  # dual band motion
+    "50": "JA-80A",  # external siren
+    "81": "RC-86",  # fob
+    "83": "RC-86",
+    "91": "RC-86",
+    "93": "RC-86",
+    "54": "JA-84P",  # pir camera
+    "11": "JA-80S",  # smoke
+    "14": "JA-82M",  # magnetic contact
+    "58": "JA-80L",  # wireless internal siren
+    "59": "JA-80L",
+}
+
+
+def wireless_model(serial_number: str) -> Optional[str]:
+    """Model of a wireless device, or None if it is not known."""
+    return _WIRELESS_MODELS.get(f"{int(serial_number):06x}"[:2])
 
 
 @dataclass
@@ -692,7 +717,12 @@ class JablotronCommand:
     code: str = None
     complete_prefix: str = None
     accepted_prefix: Union[bytes, tuple] = None  # a tuple means "any of these"
+    step_prefix: Union[bytes, tuple] = b"\xa0\xff"  # the answer to every key but the last one
     max_records: int = 20
+    answer_records: int = 10  # how many reads the answer to a key may take
+    # Send every key right after a status of the panel, when it is silent for a moment. A key that meets a message of
+    # the panel on the bus is lost, and with 12 keys that happens often.
+    after_status: bool = False
     # Retry budget for the send loop: 2 retries = 3 attempts in total.
     # Deliberately LOW by default. The arm/disarm key sequences carry the access
     # code, and the panel starts a tamper (sabotage) alarm after 10 unsuccessful
@@ -708,6 +738,18 @@ class JablotronCommand:
 
     # #167/#168: automatic background commands that must not be sent while somebody uses a keypad.
     keypad_holdoff: bool = False
+    # Set when nobody waits for this command any more. None of its keys may be sent from then on: it can
+    # carry an access code, and the connection may come back much later.
+    cancelled: bool = False
+    # Whether the last key was sent. The sending stops at the first key that gets no answer.
+    all_keys_sent: bool = False
+    keys_sent: int = 0
+    # A frame of a computer (serial cable only) instead of keys. It is written in one piece.
+    frame: bool = False
+    # Asked before every key. True ends the sequence, e.g. because the panel left the expected mode.
+    abort: Optional[Callable[[], bool]] = None
+    # Beeps of the panel since the last key, for the log when a key was not confirmed.
+    answers: List[int] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self._event = asyncio.Event()
@@ -756,6 +798,7 @@ class JablotronConnection:
         self.update_devices = False
         # #181: state byte of the last status frame read, None if none came since the last key was sent
         self._panel_state = None
+        self.panel_state_listener: Optional[Callable[[int], None]] = None
         # #97: track when we last received data so a watchdog can detect a
         # silently dead connection (the HID read blocks without a timeout).
         self._last_data_time = time.monotonic()
@@ -764,6 +807,7 @@ class JablotronConnection:
         self._own_keypresses = {}  # key byte -> time we last sent it
         # #153/#167 (heifisch): de-duplicate the repeated detail query so it
         # doesn't pile up behind itself and block disarm.
+        self.record_listener: Optional[Callable[[bytes], None]] = None  # gets everything that is received
         self._cmd_list = []
         self._send_cmd = None
 
@@ -860,13 +904,17 @@ class JablotronConnection:
         await self._cmd_q.put(command)
 
     async def _get_command(self) -> Union[JablotronCommand, None]:
-        if self._cmd_q.empty():
-            return None
-        cmd = await self._cmd_q.get()
-        if self._cmd_list:
-            self._cmd_list.pop(0)
-        self._send_cmd = cmd  # mark in flight for de-duplication
-        return cmd
+        while not self._cmd_q.empty():
+            cmd = await self._cmd_q.get()
+            if self._cmd_list:
+                self._cmd_list.pop(0)
+            if cmd.cancelled:
+                cmd.confirm(False)
+                self._cmd_q.task_done()
+                continue
+            self._send_cmd = cmd  # mark in flight for de-duplication
+            return cmd
+        return None
 
     async def _forward_records(self, records: List[bytearray]) -> None:
         # #97: any data at all means the connection is alive; record the time so
@@ -875,6 +923,9 @@ class JablotronConnection:
             self._last_data_time = time.monotonic()
             self._note_panel_state(records)
             self._note_keypad_activity(records)
+            if self.record_listener is not None:
+                for record in records:
+                    self.record_listener(bytes(record))
         await self._output_q.put(records)
         # self._log_detail(f"Forwarding {len(records)} records")
         self._messages.set()
@@ -884,6 +935,8 @@ class JablotronConnection:
             if len(record) == 10 and record[0] == 0xED and record[-1] == 0xFF:
                 if JablotronMessage.check_crc(record):
                     self._panel_state = record[1]
+                    if self.panel_state_listener is not None:
+                        self.panel_state_listener(record[1])
 
     async def _clear_key_entry(self) -> None:
         """Press '#' so that keys the panel already has do not become part of the next code (#181)."""
@@ -982,21 +1035,35 @@ class JablotronConnection:
                             LOGGER.debug(f"{send_cmd} dropped, a keypad is in use")
                             held_off = True
                             break
+                        if send_cmd.cancelled:
+                            break
 
-                        for i in range(len(send_cmd.code)):
-                            accepted_prefix = (
-                                send_cmd.accepted_prefix if i == len(send_cmd.code) - 1 else b"\xa0\xff"
-                            )
+                        last = 0 if send_cmd.frame else len(send_cmd.code) - 1
+                        for i in range(last + 1):
+                            if send_cmd.after_status:
+                                await self._wait_for_status(send_cmd)
+                            if send_cmd.cancelled or send_cmd.abort is not None and send_cmd.abort():
+                                accepted = False
+                                break
+                            accepted_prefix = send_cmd.accepted_prefix if i == last else send_cmd.step_prefix
 
                             if send_cmd.code is not None:
-                                cmd = self._get_cmd(send_cmd.code[i].to_bytes(1, byteorder="big"))
+                                cmd = (
+                                    send_cmd.code
+                                    if send_cmd.frame
+                                    else self._get_cmd(send_cmd.code[i].to_bytes(1, byteorder="big"))
+                                )
                                 LOGGER.debug(f"Sending keypress, sequence:{i}")
                                 self._panel_state = None
+                                # The first byte of a frame is no key, but beeps after it are the answer to it.
                                 self._note_own_keypress(send_cmd.code[i])
                                 await asyncio.to_thread(self._connection.write, cmd)
                                 LOGGER.debug(f"keypress sent, sequence:{i}")
+                                send_cmd.all_keys_sent = i == last
+                                send_cmd.keys_sent = i + 1
+                                send_cmd.answers = []
 
-                            found = await self.read_until_found(accepted_prefix)
+                            found = await self.read_until_found(accepted_prefix, send_cmd.answer_records)
                             if found:
                                 LOGGER.debug(f"keypress accepted, sequence:{i}")
                                 accepted = True
@@ -1009,7 +1076,7 @@ class JablotronConnection:
                         if not accepted and send_cmd.purpose is not None:
                             # #181: the panel's answer was missed. Its state tells whether the
                             # keys did their job; only repeat them if they surely did not.
-                            all_keys_sent = i == len(send_cmd.code) - 1
+                            all_keys_sent = i == last
                             if not send_cmd.achieved(state_before, self._panel_state):
                                 await self._clear_key_entry()
                             if send_cmd.achieved(state_before, self._panel_state):
@@ -1054,7 +1121,7 @@ class JablotronConnection:
                         # Budget exhausted without the command ever succeeding. Report the
                         # failure, otherwise anyone awaiting wait_for_confirmation() waits
                         # forever - read_settings() does exactly that, during startup.
-                        if not held_off:
+                        if not held_off and send_cmd.name != "Send keypad text":
                             LOGGER.warning(f"command {send_cmd} not confirmed")
                         send_cmd.confirm(False)
 
@@ -1072,12 +1139,19 @@ class JablotronConnection:
                     self._send_cmd = None
         await self.disconnect()
 
+    async def _wait_for_status(self, send_cmd: JablotronCommand) -> None:
+        """Wait until the bus is free. The adapter of a USB cable takes care of that itself."""
+
     async def read_until_found(self, prefix: Union[bytes, tuple], max_records: int = 10) -> bool:
         for i in range(max_records):
+            if self._send_cmd is not None and self._send_cmd.cancelled:
+                return False  # do not keep the next command waiting
             records_tmp = await self._read_data()
             await self._forward_records(records_tmp)
             for record in records_tmp:
                 LOGGER.debug(f"record:{i}:{format_log_packet(record)}")
+                if self._send_cmd is not None and len(record) == 2 and record[0] >> 4 in (0xA, 0xB):
+                    self._send_cmd.answers.append(record[0])
                 if record.startswith(prefix):
                     return True
         return False
@@ -1093,8 +1167,8 @@ class JablotronConnection:
         # normal operation, not a fault - it must never reach WARN (otherwise the
         # log fills with ~2-3 false warnings per minute). For real commands
         # (arm/disarm, settings, esc) a missing ack on the FINAL retry IS
-        # meaningful and still escalates to WARN.
-        if retries == 0 and command_name != "Details":
+        # meaningful and still escalates to WARN. Keypads never answer a text.
+        if retries == 0 and command_name not in ("Details", "Send keypad text"):
             return logging.WARN
         return logging.INFO
 
@@ -1194,6 +1268,9 @@ class JablotronConnectionHID(JablotronConnection):
 
 class JablotronConnectionSerial(JablotronConnection):
 
+    # How many records a key of the setup waits for a status of the panel. After that it is sent anyway.
+    STATUS_WAIT_RECORDS = 20
+
     async def connect(self) -> None:
         LOGGER.info(f"Connecting to JA80 via Serial using {self._device}...")
 
@@ -1254,6 +1331,16 @@ class JablotronConnectionSerial(JablotronConnection):
         self._log_detail(f"received record: {format_log_packet(data)}")
         ret_val.append(data)
         return ret_val
+
+    async def _wait_for_status(self, send_cmd: JablotronCommand) -> None:
+        for _ in range(self.STATUS_WAIT_RECORDS):
+            if send_cmd.cancelled or self._connection is None:
+                return
+            records = await self._read_data()
+            await self._forward_records(records)
+            # With more data waiting this one is old already.
+            if records and records[-1][:1] == b"\xed" and not getattr(self._connection, "in_waiting", 0):
+                return
 
     def _get_cmd(self, code: bytes) -> bytes:
         return code
@@ -1409,6 +1496,10 @@ class JablotronMessage:
 
     @staticmethod
     def get_length(main_type: str, record: bytes) -> int:
+        if record[0] == 0xEC and len(record) > 4:
+            # keypad texts of any length, or the echo of a frame that we wrote
+            if 0x20 <= record[1] <= 0x27 or record[1] == 0x40 or 0x60 <= record[1] <= 0x67:
+                return len(record)
         length = None
         try:
             length = JablotronMessage._LENGTHS[record[0]]
@@ -1779,6 +1870,8 @@ class JA80CentralUnit(object):
         except KeyError:
             self._max_number_of_wired_devices = MIN_NUMBER_OF_WIRED_DEVICES
 
+        self._addresses_without_wireless = set()  # as reported by the panel
+
         self._zones = {}
         self._zones[1] = JablotronZone(1)
         self._zones[2] = JablotronZone(2)
@@ -1858,6 +1951,12 @@ class JA80CentralUnit(object):
         self._code_last_used_wall = {}
         self._device_query_pending = False
         self._force_query = False
+        # Used by the setup page (programming/session.py). While a setup session is active nothing else may
+        # press keys on the bus.
+        self.setup_active: bool = False
+        self.setup_record_listener: Optional[Callable[[bytes], None]] = None
+        # Awaited when Home Assistant stops, while the connection still works.
+        self.before_stop: Optional[Callable[[], Any]] = None
         self._last_state = None
         self._mode = None
 
@@ -1886,7 +1985,8 @@ class JA80CentralUnit(object):
             device.type = value["type"]
             device.serial_number = value["serial_number"]
             device._reaction = value["reaction"]
-            device.zone = self.get_zone(value["zone"])
+            # unknown if the panel did not send it when the device was added
+            device.zone = self.get_zone(value["zone"]) if value["zone"] in (1, 2, 3) else None
             device.model = value["model"]
             device.manufacturer = value["manufacturer"]
         for key, value in codes.items():
@@ -1968,13 +2068,12 @@ class JA80CentralUnit(object):
         """
         global _loop
 
-        async def shutdown_event(_):
-            await self.shutdown()
-
         LOGGER.info("initializing")
         await self._connection.connect()
         if not self._hass is None:
-            self._unsub_stop_listener = self._hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, shutdown_event)
+            self._unsub_stop_listener = self._hass.bus.async_listen(
+                EVENT_HOMEASSISTANT_STOP, self._stop_with_home_assistant
+            )
         _loop = asyncio.get_running_loop()
         self._tasks = [
             asyncio.create_task(coroutine)
@@ -1992,6 +2091,24 @@ class JA80CentralUnit(object):
             await self.shutdown()
             raise
         LOGGER.info(f"initialization done.")
+
+    @property
+    def fresh_panel_state(self) -> Optional[int]:
+        """State byte of the last status received after our last key press, None if there was none yet."""
+        return self._connection._panel_state
+
+    @property
+    def panel_state_listener(self) -> Optional[Callable[[int], None]]:
+        """Called with the state byte of every status received, also when nothing changed."""
+        return self._connection.panel_state_listener
+
+    @panel_state_listener.setter
+    def panel_state_listener(self, listener: Optional[Callable[[int], None]]) -> None:
+        self._connection.panel_state_listener = listener
+
+    @property
+    def command_idle(self) -> bool:
+        return self._connection._cmd_q.empty() and self._connection._send_cmd is None
 
     def is_code_required_for_arm(self) -> bool:
         value = self._settings.get_setting(JablotronSettings.SETTING_ARM_WITHOUT_CODE)
@@ -2015,6 +2132,12 @@ class JA80CentralUnit(object):
                 [self.get_device(i) for i in range(1, MAX_NUMBER_OF_DEVICES)],
             )
         )
+
+    def _mark_wired_devices(self) -> None:
+        """The number of wired inputs and the addresses may arrive in any order."""
+        for device_id in self._addresses_without_wireless:
+            wired = 1 <= device_id <= self._max_number_of_wired_devices
+            self.get_device(device_id).model = "wired" if wired else None
 
     @property
     def zones(self) -> List[JablotronZone]:
@@ -2750,6 +2873,8 @@ class JA80CentralUnit(object):
         # Alarm-only users can suppress automatic queries while allowing a
         # deliberate manual refresh and explicit commands.
         # State packets still report A / AB / ABC and disarmed.
+        if self.setup_active:
+            return
         if not manual and not (self._options or {}).get(
             CONFIGURATION_QUERY_DETECTOR_ACTIVITY,
             DEFAULT_CONFIGURATION_QUERY_DETECTOR_ACTIVITY,
@@ -3074,6 +3199,8 @@ class JA80CentralUnit(object):
             pass
 
     def _process_settings(self, data: bytearray, packet_data: str) -> None:
+        if data[0] == 0xE6 and self.setup_record_listener is not None:
+            self.setup_record_listener(bytes(data))
         setting_type_1 = data[1]
         if setting_type_1 == 0x02:
             # E6 02 05 00 4C FF
@@ -3088,7 +3215,10 @@ class JA80CentralUnit(object):
             # running list index value specific to selection
             setting_value = data[3]
             # crc = data[4]
-            pass
+            if index == 0x09 and data[3] <= 9 and data[4] <= 9:
+                # E6 02 09 00 04: number of wired inputs, two digits
+                self._max_number_of_wired_devices = data[3] * 10 + data[4]
+                self._mark_wired_devices()
         elif setting_type_1 == 0x03:
             # E6 03 00 00 21 FF
             # some general settings
@@ -3128,47 +3258,18 @@ class JA80CentralUnit(object):
                 # 04 08 06 02 08 0D = hex 48628D, serial 04743821 (of JA-81F)
                 # crc = data[11]
                 device = self.get_device(device_id)
-                if device_id >= 1 and device_id <= self._max_number_of_wired_devices:
-                    device.model = "wired"
-                elif not data[5:7] == b"\x0f\x0f":
-                    serial_hex_string = "".join(map(lambda x: hex(x)[2:], data[5:11]))
-                    serial_int_string = int(serial_hex_string, 16)
-                    device.serial_number = f"{serial_int_string:08d}"
-                    if data[5:7] == b"\x04\x08":
-                        device.model = "JA-81F"  # wireless keypad
-
-                    if data[5:7] == b"\x07\x0e":
-                        device.model = "JA-80W"  # motion
-
-                    if data[5:7] == b"\x06\x0e":
-                        device.model = "JA-86P"  # dual band motion
-
-                    if data[5:7] == b"\x05\x00":
-                        device.model = "JA-80A"  # external siren
-
-                    if (
-                        data[5:7] == b"\x08\x01"
-                        or data[5:7] == b"\x08\x03"
-                        or data[5:7] == b"\x09\x01"
-                        or data[5:7] == b"\x09\x03"
-                    ):
-                        device.model = "RC-86"  # fob
-
-                    if data[5:7] == b"\x05\x04":
-                        device.model = "JA-84P"  # pir camera
-
-                    if data[5:7] == b"\x01\x01":
-                        device.model = "JA-80S"  # smoke
-
-                    if data[5:7] == b"\x01\x04":
-                        device.model = "JA-82M"  # magnetic contact
-
-                    if data[5:7] == b"\x05\x08" or data[5:7] == b"\x05\x09":
-                        device.model = "JA-80L"  # wireless intenal siren
-
-                    device.manufacturer = MANUFACTURER
-                else:
+                if data[5:7] == b"\x0f\x0f":  # no wireless device at this address
+                    device.serial_number = None
+                    device.manufacturer = None
                     device.model = None
+                    self._addresses_without_wireless.add(device_id)
+                    self._mark_wired_devices()
+                else:
+                    self._addresses_without_wireless.discard(device_id)
+                    serial = "".join(f"{digit:x}" for digit in data[5:11])
+                    device.serial_number = f"{int(serial, 16):08d}"
+                    device.model = wireless_model(device.serial_number)
+                    device.manufacturer = MANUFACTURER
             elif setting_type_2 == 0x01:
                 # E6 06 01 00 01 01 01 2B FF
                 # device reactions and associated zones
@@ -3216,11 +3317,15 @@ class JA80CentralUnit(object):
                     code1 = "".join(map(lambda x: hex(x)[2:], data[5:9]))
                     code.code1 = code1
                     code.enabled = True
+                else:
+                    code.code1 = None  # removed at the keypad
                 # code_2 9-12
                 code2 = "".join(map(lambda x: hex(x)[2:], data[9:13]))
                 if not code2 == "ffff":
                     code.code2 = code2
                     code.enabled = True
+                else:
+                    code.code2 = None
                 # crc = data[13]
                 pass
             elif setting_type_2 == 0x04:
@@ -3382,7 +3487,7 @@ class JA80CentralUnit(object):
         await self._connection.add_command(command)
         return command
 
-    async def send_settings_command(self) -> None:
+    async def queue_settings_command(self) -> JablotronCommand:
         # if self.system_status in self.STATUS_ELEVATED:
         command = JablotronCommand(
             name="Get settings",
@@ -3396,7 +3501,10 @@ class JA80CentralUnit(object):
             max_records=300,
         )
         await self._connection.add_command(command)
-        return await command.wait_for_confirmation()
+        return command
+
+    async def send_settings_command(self) -> bool:
+        return await (await self.queue_settings_command()).wait_for_confirmation()
 
     async def send_detail_command(self, keypad_holdoff: bool = False) -> None:
         await self._connection.add_command(
@@ -3463,7 +3571,14 @@ class JA80CentralUnit(object):
         *,
         max_retries: int = 2,
         purpose: str = None,
-    ) -> None:
+        from_setup: bool = False,
+        abort: Callable[[], bool] = None,
+        step_prefix: Union[bytes, tuple] = b"\xa0\xff",
+        answer_records: int = 10,
+        after_status: bool = False,
+    ) -> JablotronCommand:
+        if self.setup_active and not from_setup:
+            raise JablotronException("The alarm panel is being configured. Try again when it is finished.")
 
         value = b""
 
@@ -3479,16 +3594,27 @@ class JA80CentralUnit(object):
         if isinstance(accepted_prefix, bytes):
             accepted_prefix = (accepted_prefix,)
 
-        await self._connection.add_command(
-            JablotronCommand(
-                name=f"key sequence {name}",
-                code=value,
-                accepted_prefix=tuple(prefix + b"\xff" for prefix in accepted_prefix),
-                complete_prefix=complete_prefix,
-                max_retries=max_retries,
-                purpose=purpose,
-            )
+        command = JablotronCommand(
+            name=f"key sequence {name}",
+            code=value,
+            accepted_prefix=tuple(prefix + b"\xff" for prefix in accepted_prefix),
+            complete_prefix=complete_prefix,
+            max_retries=max_retries,
+            purpose=purpose,
+            abort=abort,
+            step_prefix=step_prefix,
+            answer_records=answer_records,
+            after_status=after_status,
         )
+        await self._connection.add_command(command)
+        return command
+
+    async def _stop_with_home_assistant(self, _event) -> None:
+        try:
+            if self.before_stop is not None:
+                await self.before_stop()
+        finally:
+            await self.shutdown()
 
     async def shutdown(self) -> None:
         self._connection.shutdown()

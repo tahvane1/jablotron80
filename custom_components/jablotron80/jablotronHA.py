@@ -3,6 +3,7 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.typing import StateType
 from typing import Any, Dict, List, Optional, Union
 from .const import (
+    SETUP_PANEL_PATH,
     DATA_JABLOTRON,
     DOMAIN,
     NAME,
@@ -16,6 +17,9 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 
 class JablotronEntity(Entity):
+    # False for an entity that shares its object with the main one: a name given to it, e.g. "Battery", is not that
+    # of the device.
+    _names_object = True
 
     def __init__(
         self,
@@ -53,6 +57,8 @@ class JablotronEntity(Entity):
             "name": name,
             # no "via_device": it pointed at a device that is never registered, which HA 2026.12 rejects
         }
+        if self._object.device_id == 0:
+            info["configuration_url"] = f"homeassistant://{SETUP_PANEL_PATH}"
         if hasattr(self._object, "model") and not self._object.model is None:
             info["model"] = self._object.model
         if hasattr(self._object, "manufacturer") and not self._object.manufacturer is None:
@@ -130,8 +136,11 @@ class JablotronEntity(Entity):
         # self._state = state
 
         # override internal configured name is it's been setup in the UI
-        if self.registry_entry.name is not None:
-            self._object.name = self.registry_entry.name
+        name = self.registry_entry.name
+        if name == "" and self.device_entry is not None:  # the entity is called like its device
+            name = self.device_entry.name_by_user
+        if name and self._names_object:
+            self._object.name = name
 
     async def async_will_remove_from_hass(self) -> None:
         """Entity being removed from hass."""
