@@ -85,8 +85,8 @@ SETUP_ERROR_MESSAGES = {
     "and must not be empty: ",
     "text_refused": "The panel refused a text.",
     "no_text_answer": "The panel did not confirm a text.",
-    "no_texts": "The panel did not send its keypad texts. Perhaps they are stored only in the keypads. You can still "
-    "send new texts to the keypads on the Keypad texts tab.",
+    "no_texts": "No device sent keypad texts. Only a GSM or LAN communicator stores them; the keypads cannot be read. "
+    "You can still send new texts to the keypads on the Keypad texts tab.",
     "other_values_changed": "These values changed too, although nobody asked for it. Check them: ",
     "not_offered": "This action does not exist with the panel's system split.",
     "outdated": "The values on this page are not the latest ones. Check them and try again.",
@@ -133,7 +133,7 @@ class PanelSetup:
         self._unanswered = False  # the last typed sequence ended with a key that got no answer
         self.snapshot: Optional[PanelSnapshot] = None
         self.texts: Optional[KeypadTexts] = None
-        # What was sent to the keypads, if the panel does not store their texts. None: it does, or it was not asked yet.
+        # What was sent to the keypads, if no communicator stores their texts. None: one does, or this is not known yet.
         self.sent_texts: Optional[Dict[int, str]] = None
 
     @property
@@ -226,11 +226,23 @@ class PanelSetup:
             raise SetupError("code_in_use")
 
     async def _read_settings_and_texts(self) -> PanelSnapshot:
-        snapshot = await self._read_settings()
+        devices = KeypadTexts()
+        self._cu._connection.record_listener = (
+            devices.feed
+        )  # in maintenance mode the devices tell who they are
+        try:
+            snapshot = await self._read_settings()
+        finally:
+            self._cu._connection.record_listener = None
         if self._closing.is_set() or not isinstance(self._cu._connection, JablotronConnectionSerial):
             return snapshot
         if self.sent_texts is None and self.texts is None:
+            if not devices.identities or devices.nobody_has_texts:  # ask before giving up
+                await self._exchange("Identify", IDENTIFY, devices, TEXT_TIMEOUT)
+            LOGGER.info(f"Devices on the bus: {', '.join(sorted(set(devices.identities))) or 'unknown'}")
             try:
+                if devices.nobody_has_texts:
+                    raise SetupError("no_texts")
                 self.texts = await self._read_texts(GROUPS)
             except SetupError:
                 # The settings are fine. If somebody left the mode at a keypad, this tells nothing about the panel.
@@ -269,7 +281,7 @@ class PanelSetup:
         return self.texts
 
     def _unread_texts(self) -> KeypadTexts:
-        """Fields for the texts of a panel that does not send them, with what was sent to the keypads."""
+        """Fields for texts that cannot be read, with what was sent to the keypads."""
         texts = KeypadTexts()
         texts.blind = True
         snapshot = self.snapshot
@@ -439,7 +451,7 @@ class PanelSetup:
         return ApplyResult(results, problem)
 
     async def _send_to_keypads(self, new: Dict[int, bytes], base: KeypadTexts) -> ApplyResult:
-        """For a panel that does not store the texts. Nobody confirms them and they cannot be read back."""
+        """Without a communicator that stores the texts. Nobody confirms them and they cannot be read back."""
         results = {str(number): "not_sent" for number in new}
         problem: Optional[SetupError] = None
         self._interrupted = False

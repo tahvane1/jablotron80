@@ -244,7 +244,7 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   assert.equal(page.shadowRoot.all(item => item.tag === 'b').length, 0);
 
   // changing keypad texts
-  const writeTexts = () => page.shadowRoot.all(item => item.tag === 'button' && /^Write .*texts to panel$/.test(item.textContent))[0];
+  const writeTexts = () => page.shadowRoot.all(item => item.tag === 'button' && /^Write .*texts to communicator$/.test(item.textContent))[0];
   assert.equal(writeTexts().disabled, true);
   await load(JSON.stringify({...saved, settings: [], schedule: [], devices: [], codes: [], texts: [{id: 5, text: 'OLD HALL'}, {id: 777, text: 'NO'}]}));
   assert.match(page.text(), /keypad texts to change: 1/); assert.match(page.text(), /do not fit this panel: 1/);
@@ -278,7 +278,7 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   assert.deepEqual(JSON.parse(JSON.stringify(hass.calls.at(-1).texts)), [{id: 720, text: 'HOME'}]); assert.match(questions.at(-1), /^720: HOME\n/);
   confirmed = false; page.button('Send all again').click(); await pause(); confirmed = true;
   assert.equal(page._textEdits.size, 0); assert.equal(page.button('Send texts to keypads').disabled, true);
-  assert.ok(page.button('Ask the panel again'));
+  assert.ok(page.button('Try to read the texts'));
 
   // the buttons are at the same place on every tab
   for (const [tab, first] of [['Settings', 'Write to panel'], ['Clock and schedule', 'Write schedule to panel'], ['Devices', 'Write to panel'], ['Codes', 'Write to panel'], ['Keypad texts', 'Send texts to keypads']]) {

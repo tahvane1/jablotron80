@@ -22,7 +22,7 @@ DATA_PANEL_SETUP = "panel_setup"
 DATA_KEEP_PANEL = "setup_panel_keep"
 SETUP_PANEL_PATH = "jablotron80-setup"
 CONFIGURATION_CENTRAL_SETTINGS = "settings"
-# texts that were sent to the keypads; it exists only if the panel does not store them itself
+# texts that were sent to the keypads; it exists only if no communicator stores them
 CONFIGURATION_KEYPAD_TEXTS = "keypad_texts"
 CONFIGURATION_DEVICES = "devices"
 CONFIGURATION_CODES = "codes"

@@ -1,7 +1,7 @@
-"""Texts that the keypads show, stored in the control panel.
+"""Texts that the keypads show. A GSM or LAN communicator stores them too, and the keypads copy them.
 
-The frames come from disassembling OLink. On a real JA-80K the panel ignored the requests for its texts, but the
-keypad answered E8 0D and took an EC 6g frame. The answers of a panel that stores texts were not seen yet:
+The frames come from disassembling OLink, which reads texts only from a communicator. A real JA-80K without one ignored the
+requests, but its keypad answered E8 0D and took an EC 6g frame. The answers of a communicator were not seen yet:
 
     EC 40 0C g crc FF               request group g (0-7)
     EC 2g ii <text> [00] crc FF     one text for each position ii
@@ -9,10 +9,10 @@ keypad answered E8 0D and took an EC 6g frame. The answers of a panel that store
     EC 6g ii <text> 00 crc FF       write one text, in service mode
     EC 00 xx .. crc FF              answer to a write: 0 when it was accepted, otherwise the text was refused
 
-    E8 0D crc FF                    who is there? E5 <kind> <version> .. from the panel or a keypad
+    E8 0D crc FF                    who is there? E5 <kind> <version> .. from a communicator or a keypad
 
-Not every panel stores the texts. The JA-80K manual says that they are only in the keypads, and OLink then writes the
-same EC 6g frames without reading anything: the keypads take them from the bus, and nobody confirms them.
+Without a communicator the texts are only in the keypads, which cannot be read. OLink then writes the same EC 6g frames
+without reading anything: the keypads take them from the bus, and nobody confirms them.
 
 Bytes from 0x80 have a meaning on the bus, so a character outside ASCII takes two or three bytes below that:
 
@@ -48,6 +48,9 @@ OTHER_TEXTS = {
     527: "PGY",
     720: "Display when nothing else is shown",
 }
+# Kinds of devices that OLink reads texts from: GSM (JA-80), LAN, GSM (JA-82). A telephone communicator (0f) and a keypad
+# (12) are no such devices.
+TEXT_COMMUNICATORS = {"0c", "0d", "11"}
 IDENTIFY = bytes.fromhex("E80D22FF")
 
 
@@ -125,7 +128,13 @@ class KeypadTexts:
         self.others: Counter = (
             Counter()
         )  # kinds of the other records, to find out what a panel does differently
-        self.identities: List[str] = []  # kind and version of who answered IDENTIFY
+        self.identities: List[str] = []  # kind and version of who is on the bus
+
+    @property
+    def nobody_has_texts(self) -> bool:
+        """Devices told who they are, and none of them stores texts. If nobody did, this is not known."""
+        kinds = {identity[:2] for identity in self.identities}
+        return bool(kinds) and not kinds & TEXT_COMMUNICATORS
 
     def feed(self, record: bytes) -> None:
         if (

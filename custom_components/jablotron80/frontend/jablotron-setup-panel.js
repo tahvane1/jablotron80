@@ -478,7 +478,7 @@ class JablotronSetupPanel extends HTMLElement {
       }}))] : []),
     ];
   }
-  // A panel that stores longer texts keeps their length.
+  // Longer texts that were read keep their length.
   _longestText(item) { return Math.max(this._texts.max_length, item.text.length); }
   _editText(item, text) {
     if (text === item.text) this._textEdits.delete(item.id); else this._textEdits.set(item.id, text);
@@ -524,7 +524,7 @@ class JablotronSetupPanel extends HTMLElement {
     const texts = this._texts?.texts || [], groups = [...new Set(texts.map(item => Math.floor(item.id / 100)))];
     const write = el('button', {type: 'button', className: 'primary', click: () => this._writeTexts()});
     const update = () => {
-      write.textContent = `${this._texts?.blind ? 'Send' : 'Write'} ${this._textEdits.size > 1 ? `${this._textEdits.size} ` : ''}texts to ${this._texts?.blind ? 'keypads' : 'panel'}`;
+      write.textContent = `${this._texts?.blind ? 'Send' : 'Write'} ${this._textEdits.size > 1 ? `${this._textEdits.size} ` : ''}texts to ${this._texts?.blind ? 'keypads' : 'communicator'}`;
       write.disabled = this._reading || !this._textEdits.size;
     };
     update();
@@ -540,13 +540,13 @@ class JablotronSetupPanel extends HTMLElement {
       el('div', {className: 'bar'},
         ...(texts.some(item => this._nameOfText(item.id) !== undefined) ? [button('Use the names of Home Assistant', () => this._takeNames())] : []),
         ...(this._texts?.blind && texts.some(item => item.text) ? [button('Send all again', () => this._sendAllTexts())] : []),
-        button(this._texts?.blind ? 'Ask the panel again' : 'Read keypad texts', () => this._readTexts())),
-      ...(this._texts?.blind ? [el('p', {textContent: 'This panel does not send the keypad texts. They are probably only in the keypads, which cannot be read. ' +
+        button(this._texts?.blind ? 'Try to read the texts' : 'Read keypad texts', () => this._readTexts())),
+      ...(this._texts?.blind ? [el('p', {textContent: 'Only a GSM or LAN communicator stores the keypad texts, and none answered here. The keypads themselves cannot be read. ' +
         'So the fields show what was sent from here before; an empty field does not mean that the keypad has no text. ' +
         'Open the covers of the keypads so that they are awake, fill in what you want to change, and send it. ' +
         'The keypads do not confirm it, so check the texts there.'})] : [
-      el('p', {className: 'note', textContent: 'The texts that the keypads show, as stored in the panel. This is new: please check whether they match your keypad.'}),
-      el('p', {className: 'note', textContent: 'A keypad copies the texts while the panel sends them, and only when it is awake: open its cover, then press "Read keypad texts". Do this after changing texts too.'})]),
+      el('p', {className: 'note', textContent: 'The texts that the keypads show, as stored in the communicator (GSM or LAN). This is new: please check whether they match your keypad.'}),
+      el('p', {className: 'note', textContent: 'A keypad copies the texts while the communicator sends them, and only when it is awake: open its cover, then press "Read keypad texts". Do this after changing texts too.'})]),
       ...(this._texts?.missing.length ? [el('p', {className: 'error', textContent: `Not received completely: ${this._texts.missing.map(group => names[group] || `Group ${group}`).join('; ')}.`})] : []),
       ...groups.flatMap(group => [el('h2', {textContent: names[group] || `Group ${group}`}),
         table(['Number', 'Text', ...([0, 3].includes(group) ? ['HA name'] : [])], texts.filter(item => Math.floor(item.id / 100) === group).map(row))]),
@@ -563,7 +563,7 @@ class JablotronSetupPanel extends HTMLElement {
       this._texts = answer.texts; this._reading = false; this._dropEqualEdits();
     } catch (error) {
       if (revision !== this._revision) return;
-      await this._load();  // the fields for a panel that does not send its texts
+      await this._load();  // the fields for texts that cannot be read
       if (revision + 1 !== this._revision) return;
       this._fail(error);
     }

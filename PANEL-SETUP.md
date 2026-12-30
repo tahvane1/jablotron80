@@ -112,13 +112,15 @@ devices are not restored.
 
 ## Keypad texts
 
-The **Keypad texts** tab shows the texts of the keypads. This works only with a serial cable (JA-80T). The first
-**Read from panel** also asks the panel for these texts; **Read keypad texts** asks for them again.
+The **Keypad texts** tab shows the texts of the keypads. This works only with a serial cable (JA-80T). 
+Only a GSM or LAN communicator stores the texts. If you have one, the first **Read from panel** also asks it for the texts,
+and **Read keypad texts** asks for them again. Without one, see
+[If the texts cannot be read](#if-the-texts-cannot-be-read).
 It is experimental: the format comes from analysing OLink, so please check the texts against your keypad.
 
 <img src="examples/setup_page_texts.png" alt="Keypad texts on the Jablotron 80 alarm panel setup page" width="700"/>
 
-To change texts, edit them and press **Write texts to panel**. **Use the names of Home Assistant** fills in the names of the
+To change texts, edit them and press **Write texts to communicator**. **Use the names of Home Assistant** fills in the names of the
 devices and users that Home Assistant has, in capital letters. Latin letters lose their accents there.
 
 - Read the texts and download a backup first. Writing is new, and texts can get lost.
@@ -126,23 +128,23 @@ devices and users that Home Assistant has, in capital letters. Latin letters los
   Greek and accented letters are sent in the same way but were not tried yet. A keypad may not have all letters, so try one text first.
 - The panel goes into service mode, so it must be disarmed, and the service code must be known (see above).
 - Every text is sent once. The page then reads all texts and shows which ones were saved, and which others changed too.
-- A keypad copies the texts while the panel sends them, and only when it is awake. If it still shows the old text, open its
+- A keypad copies the texts while the communicator sends them, and only when it is awake. If it still shows the old text, open its
   cover and press **Read keypad texts**.
 
-### If the panel does not send its texts
+### If the texts cannot be read
 
-Not every panel stores the keypad texts. This was tried with a JA-80K: it did not send any, and sending new ones to the
-keypad worked. According to the JA-80K manual they are only in the keypads, which cannot be read.
-Home Assistant finds this out at the first **Read from panel**, which then takes some seconds longer, and remembers it. The
-fields then show what was sent from Home Assistant before, also after a restart. An empty field does not mean that the keypad
+Without a GSM or LAN communicator the texts are only in the keypads. A keypad can receive texts, but nobody can read them out of
+it; OLink cannot either. This was tried with a JA-80K without such a communicator: sending new texts to the keypad worked.
+At the first **Read from panel**, Home Assistant looks which devices answer on the bus. If there is no communicator among them,
+it does not ask for texts, and remembers that. The fields then show what was sent from Home Assistant before, also after a restart. An empty field does not mean that the keypad
 has no text, and a text that was changed at the keypad is not known. To change texts:
 
 1. Open the covers of all keypads, so that they are awake. A wireless keypad has to be connected to the bus cable.
 2. Fill in only the texts that you want to change, and press **Send texts to keypads**.
 3. Check the texts at the keypads. They do not confirm anything, so the page can only say **sent**.
 
-**Send all again** sends all of these texts once more, for example to a new keypad. **Ask the panel again** repeats the question,
-also in service mode, in case the panel stores the texts after all.
+**Send all again** sends all of these texts once more, for example to a new keypad. **Try to read the texts** asks for them in
+any case, also in service mode, for example after a communicator was added.
 
 If the panel does not answer, the log has a line with the kinds of the panel's answers and its version. Add it if you report a problem; it contains no
 codes.

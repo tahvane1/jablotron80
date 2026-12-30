@@ -216,7 +216,7 @@ def test_texts_that_arrive_no_more_are_unknown(api, monkeypatch):  # noqa: F811
             panel, "write", lambda data: original(data) if len(data) == 1 else panel.writes.append(data[0])
         )
         answer = (await _write(t, api, read_at, {1: "COOK"})).result
-        assert answer["results"] == {"1": "unknown"} and "did not send" in answer["problem"]
+        assert answer["results"] == {"1": "unknown"} and "No device sent" in answer["problem"]
         assert panel.state == DISARMED
 
     _scenario(api, panel, scenario)
@@ -333,6 +333,40 @@ def test_first_reading_finds_out_that_the_panel_is_silent(api, stored, monkeypat
         answer = Connection()
         await api.ws_read_texts(t.hass, answer, {"id": 1, "type": "x", "entry_id": "a"})
         assert not answer.result["texts"]["blind"] and "keypad_texts" not in stored
+
+    _scenario(api, panel, scenario)
+
+
+@pytest.mark.parametrize("kinds, asked", [
+    ([0x12], False), ([0x0F, 0x12], False), ([], True), ([0x12, 0x0C], True), ([0x0D], True), ([0x11], True),
+])  # fmt: skip
+@pytest.mark.parametrize("unasked", [False, True])
+def test_only_a_communicator_is_asked_for_texts(api, stored, monkeypatch, kinds, asked, unasked):  # noqa: F811
+    """The devices tell who they are when the panel enters the mode, or only after a question."""
+    monkeypatch.setattr(session, "TEXT_TIMEOUT", 0.1)
+    panel = SimulatedPanel()
+    original, frames = panel.write, []
+    identities = [rec(0xE5, kind, 0x21, 0x18, 0x01) for kind in kinds]
+    if unasked:
+        panel.dump = [*identities, *panel.dump]
+
+    def write(data):
+        if len(data) > 1:
+            frames.append(bytes(data))
+        original(data)
+        if data == bytes.fromhex("E80D22FF"):
+            panel.queue.extend(identities)
+
+    panel.write = write
+
+    async def scenario(t):
+        _with_entry(t)
+        texts = await _read_page(t, api)
+        assert any(frame[0] == 0xEC for frame in frames) is asked and texts["blind"] is not asked
+        assert ("keypad_texts" in stored) is not asked
+        # the button asks in any case
+        await api.ws_read_texts(t.hass, Connection(), {"id": 1, "type": "x", "entry_id": "a"})
+        assert any(frame[0] == 0xEC for frame in frames) and not t.setup.texts.blind
 
     _scenario(api, panel, scenario)
 
