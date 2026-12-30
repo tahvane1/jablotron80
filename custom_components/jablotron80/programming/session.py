@@ -48,7 +48,9 @@ POLL_INTERVAL = 0.1
 LEAVE_PRESSES = 3
 REMOVE_CODE = "0000"
 CLOCK_TOLERANCE = timedelta(minutes=2)
-CODE_PAUSE = 3.0  # after changing a user code. A JA-80K once refused to enter a mode right after such keys.
+# Before and after typing a user code. After leaving a mode the panel sends a burst of records for some seconds, and a
+# JA-80K lost keys that were typed into it.
+CODE_PAUSE = 5.0
 # The panel raises a tamper alarm after 10 wrong codes in a row, whoever entered them.
 MAX_REFUSALS = 3
 
@@ -126,6 +128,7 @@ class PanelSetup:
         self._applying = False
         self._mode = Mode.MAINTENANCE
         self._interrupted = False  # by somebody at a keypad
+        self._unanswered = False  # the last typed sequence ended with a key that got no answer
         self.snapshot: Optional[PanelSnapshot] = None
         self.texts: Optional[KeypadTexts] = None
         # What was sent to the keypads, if the panel does not store their texts. None: it does, or it was not asked yet.
@@ -512,6 +515,7 @@ class PanelSetup:
         before: Optional[PanelSnapshot] = None
         after: Optional[PanelSnapshot] = None
         self._interrupted = False
+        self._unanswered = False
 
         async def compare() -> None:
             nonlocal before
@@ -543,6 +547,7 @@ class PanelSetup:
         if mode is Mode.NONE:
             # The settings cannot be read outside the modes. This also shows that the master code is right.
             await self._session(compare)
+            await self._wait(self._closing.is_set, CODE_PAUSE)
             await self._settle()
         problem = None
         try:
@@ -573,6 +578,8 @@ class PanelSetup:
         results = {name: result(name) for name in changes}
         if problem is None and self._interrupted and set(results.values()) != {"saved"}:
             problem = SetupError("keypad_in_use")
+        if problem is None and mode is Mode.NONE and self._unanswered and "not_saved" in results.values():
+            problem = SetupError("no_answer")
         if problem is None and before is not None and after is not None:
             requested = {"code:" + str(expected_code[0])} if expected_code else changes
             accidents = changed_by_accident(before, after, requested)
@@ -603,10 +610,12 @@ class PanelSetup:
             from_setup=True,
             abort=self._abort_check(),
             step_prefix=(b"\xa0\xff", b"\xa5\xff") if self._mode is Mode.NONE else b"\xa0\xff",
+            answer_records=30,
         )
         try:
             await self._wait(lambda: command._event.is_set() or self._closing.is_set(), SEQUENCE_TIMEOUT)
             confirmed = command._event.is_set() and command._confirmed
+            self._unanswered = not confirmed and not command.answers
             if not confirmed:
                 # The answers tell what this panel does differently. They contain no keys.
                 answers = " ".join(f"{answer:02x}" for answer in command.answers) or "none"

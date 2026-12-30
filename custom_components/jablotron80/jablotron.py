@@ -719,6 +719,7 @@ class JablotronCommand:
     accepted_prefix: Union[bytes, tuple] = None  # a tuple means "any of these"
     step_prefix: Union[bytes, tuple] = b"\xa0\xff"  # the answer to every key but the last one
     max_records: int = 20
+    answer_records: int = 10  # how many reads the answer to a key may take
     # Retry budget for the send loop: 2 retries = 3 attempts in total.
     # Deliberately LOW by default. The arm/disarm key sequences carry the access
     # code, and the panel starts a tamper (sabotage) alarm after 10 unsuccessful
@@ -1057,7 +1058,7 @@ class JablotronConnection:
                                 send_cmd.keys_sent = i + 1
                                 send_cmd.answers = []
 
-                            found = await self.read_until_found(accepted_prefix)
+                            found = await self.read_until_found(accepted_prefix, send_cmd.answer_records)
                             if found:
                                 LOGGER.debug(f"keypress accepted, sequence:{i}")
                                 accepted = True
@@ -3529,6 +3530,7 @@ class JA80CentralUnit(object):
         from_setup: bool = False,
         abort: Callable[[], bool] = None,
         step_prefix: Union[bytes, tuple] = b"\xa0\xff",
+        answer_records: int = 10,
     ) -> JablotronCommand:
         if self.setup_active and not from_setup:
             raise JablotronException("The alarm panel is being configured. Try again when it is finished.")
@@ -3556,6 +3558,7 @@ class JA80CentralUnit(object):
             purpose=purpose,
             abort=abort,
             step_prefix=step_prefix,
+            answer_records=answer_records,
         )
         await self._connection.add_command(command)
         return command

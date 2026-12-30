@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -271,6 +272,54 @@ def test_failed_reading_after_a_code_does_not_blame_the_master_code(api, monkeyp
         _, result = await t.post(entry_id="a", id=7, code=None)
         assert result["results"] == {"code": "unknown"}
         assert "master code is right" in result["problem"] and "Check the master" not in result["problem"]
+
+    _scenario(api, panel, scenario)
+
+
+def test_code_is_not_typed_into_the_burst_after_leaving_a_mode(api, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(session, "CODE_PAUSE", 0.4)
+    panel = SimulatedPanel()
+    original, left = panel._answer, [0.0]
+
+    def answer(key):
+        was = panel.state
+        if was == DISARMED and time.monotonic() - left[0] < 0.3:
+            return []  # seen with a JA-80K: a key or its answer got lost
+        result = original(key)
+        if was != DISARMED and panel.state == DISARMED:
+            left[0] = time.monotonic()
+        return result
+
+    panel._answer = answer
+
+    async def scenario(t):
+        await asyncio.sleep(0.35)
+        assert (await t.post(entry_id="a", id=7, code=None))[1]["results"] == {"code": "saved"}
+        assert panel.programmed == ["*61234070000"]
+
+    _scenario(api, panel, scenario)
+
+
+def test_answer_behind_other_records_is_found(api):  # noqa: F811
+    panel = SimulatedPanel()
+    original = panel._user_code
+    panel._user_code = lambda keys: [rec(0xE8, 0x0E)] * 15 + original(keys)
+
+    async def scenario(t):
+        assert (await t.post(entry_id="a", id=7, code=None))[1]["results"] == {"code": "saved"}
+
+    _scenario(api, panel, scenario)
+
+
+def test_unanswered_key_of_a_code_is_explained(api):  # noqa: F811
+    panel = SimulatedPanel()
+    original = panel._user_code
+    panel._user_code = lambda keys: [] if len(keys) == 9 else original(keys)
+
+    async def scenario(t):
+        _, result = await t.post(entry_id="a", id=7, code=None)
+        assert result["results"] == {"code": "not_saved"} and "did not answer every key" in result["problem"]
+        assert panel.programmed == [], "nothing is typed twice"
 
     _scenario(api, panel, scenario)
 
