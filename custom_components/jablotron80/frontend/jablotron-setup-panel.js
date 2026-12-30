@@ -644,7 +644,7 @@ class JablotronSetupPanel extends HTMLElement {
   }
   _sendCode(id, code) {
     // By POST: WebSocket messages can end up in debug logs.
-    this._write({read_at: this._snapshot.read_at, id, code}, key => key === 'choice' ? 'Home Assistant' : code === null ? 'Removed from the panel' : 'Code', undefined,
+    this._write({read_at: this._snapshot.read_at, id, code}, key => key === 'choice' ? 'Home Assistant' : code === null ? 'Panel' : 'Code', undefined,
       body => this._hass.callApi('POST', 'jablotron80/panel_code', body));
   }
   _codeForm(data) {

@@ -185,7 +185,7 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   assert.match(page.text(), /Somebody is using a keypad/);
   hass.callApi = async () => ({results: {code: 'saved', choice: 'saved'}, problem: null, snapshot: {...SNAPSHOT, codes: []}});
   at('Remove Anna (position 7)').click(); await pause();
-  assert.match(page.text(), /Removed from the panel: saved.*Home Assistant: saved/); assert.equal(at('Remove Anna (position 7)'), undefined);
+  assert.match(page.text(), /Panel: saved.*Home Assistant: saved/); assert.equal(at('Remove Anna (position 7)'), undefined);
   // what the panel lost already is only removed from Home Assistant
   hass = hassWith({get: get({snapshot: {...SNAPSHOT, codes: [SNAPSHOT.codes[0], {...SNAPSHOT.codes[0], id: 9, name: 'Old', in_panel: false}]}}),
     choose: async () => ({results: {choice: 'saved'}, problem: null, snapshot: SNAPSHOT})});
