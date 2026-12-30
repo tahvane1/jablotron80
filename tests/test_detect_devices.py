@@ -8,7 +8,7 @@ import pytest
 
 from custom_components.jablotron80.const import DATA_JABLOTRON, DATA_PANEL_SETUP, DOMAIN
 from custom_components.jablotron80.programming.devices import changed_config, panel_devices
-from custom_components.jablotron80.programming.session import PanelSetup
+from custom_components.jablotron80.programming.session import ApplyResult, PanelSetup
 from custom_components.jablotron80.programming.view import describe
 from setup_panel_sim import DEFAULT_DUMP, build_unit, rec
 from test_setup_api import Connection, api, frontend  # noqa: F401
@@ -224,6 +224,68 @@ def test_code_that_was_added_at_the_keypad_can_be_chosen(loaded):
     loaded.call(codes=[])
     assert loaded.entry.data["codes"] == {} and loaded.removed[-1] == {7}
     assert loaded.call(codes=[{"id": 8, "name": "x"}]).error[0] == "no_such_device"
+
+
+def _remove_code(api, loaded, outcome="saved", code=None):  # noqa: F811
+    """Anna (7) and the wired devices are in Home Assistant; the panel answers with ``outcome``."""
+    unit = loaded.data[DOMAIN]["a"][DATA_JABLOTRON]
+    _read(unit, *_dump(6))
+    loaded.call(codes=[{"id": 7, "name": "Anna"}])
+    loaded.removed.clear()
+    setup = loaded.data[DOMAIN]["a"][DATA_PANEL_SETUP]
+
+    async def set_user_code(position, code, read_at):
+        return ApplyResult({"code": outcome})
+
+    setup.set_user_code = set_user_code
+
+    async def body():
+        return {"entry_id": "a", "id": 7, "code": code, "read_at": loaded.snapshot.read_at.isoformat()}
+
+    class Request(dict):
+        json = staticmethod(body)
+
+    request = Request(hass_user=SimpleNamespace(is_admin=True))
+    return asyncio.run(api.PanelCodeView(loaded).post(request))[1]
+
+
+def test_removed_code_leaves_home_assistant_too(api, loaded):  # noqa: F811
+    result = _remove_code(api, loaded)
+    assert result["results"] == {"code": "saved", "choice": "saved"} and result["problem"] is None
+    assert loaded.entry.data["codes"] == {} and loaded.removed == [{7}]
+    assert list(loaded.entry.data["devices"]) == ["1"] and result["snapshot"] is not None
+
+
+@pytest.mark.parametrize("outcome, code", [("not_saved", None), ("unknown", None), ("saved", "7391")])
+def test_code_stays_in_home_assistant_unless_the_panel_removed_it(api, loaded, outcome, code):  # noqa: F811
+    assert _remove_code(api, loaded, outcome, code)["results"] == {"code": outcome}
+    assert list(loaded.entry.data["codes"]) == ["7"] and loaded.removed == []
+
+
+@pytest.mark.parametrize("error, choice, text", [
+    (OSError("secret"), "not_saved", "removed from the panel, but not"), (None, "saved", "did not start again"),
+])  # fmt: skip
+def test_trouble_in_home_assistant_does_not_hide_that_the_panel_removed_the_code(
+    api, loaded, monkeypatch, error, choice, text  # noqa: F811
+):
+    original = api.store_config
+
+    async def store(*args):
+        if loaded.removed == [] and loaded.failing:
+            raise error
+        return await original(*args)
+
+    loaded.failing = False
+    monkeypatch.setattr(api, "store_config", store)
+    remembered = api._remember
+
+    async def remember(*args):
+        await remembered(*args)
+        loaded.failing, loaded.loads = error is not None, error is not None
+
+    monkeypatch.setattr(api, "_remember", remember)
+    result = _remove_code(api, loaded)
+    assert result["results"] == {"code": "saved", "choice": choice} and text in result["problem"]
 
 
 def test_device_that_an_older_version_stored_as_empty_can_stay(loaded):

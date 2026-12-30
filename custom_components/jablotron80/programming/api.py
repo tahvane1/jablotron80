@@ -24,6 +24,7 @@ from .devices import (
     changed_config,
     configured_codes,
     configured_devices,
+    default_code_name,
     forget_codes,
     forget_devices,
     panel_devices,
@@ -347,6 +348,31 @@ _DEVICE = vol.Schema(
 _CODE = vol.Schema({vol.Required("id"): _POSITION, vol.Required("name"): _NAME})
 
 
+async def _store_choice(hass, runtime, entry_id: str, devices=None, codes=None):
+    """Store which devices and codes Home Assistant has, and start the integration again. Returns its new data."""
+    setup, cu = runtime[DATA_PANEL_SETUP], runtime[DATA_JABLOTRON]
+    snapshot = setup.snapshot
+    old_devices, old_codes = set(configured_devices(cu._config)), set(configured_codes(cu._config))
+    entry = hass.config_entries.async_get_entry(entry_id)
+    await store_config(hass, entry, lambda data: changed_config(cu, snapshot, data, devices, codes))
+    data = hass.data[DOMAIN]
+    data[DATA_KEEP_PANEL] = True  # or the page would close while somebody looks at it
+    try:
+        loaded = await hass.config_entries.async_reload(entry_id)
+    finally:
+        data.pop(DATA_KEEP_PANEL)
+    if devices is not None:
+        forget_devices(hass, entry_id, old_devices - set(devices))
+    if codes is not None:
+        forget_codes(hass, cu, {n for n in old_codes if 1 <= n <= MAX_POSITION} - set(codes))
+    if not loaded or not isinstance(data.get(entry_id), dict):
+        raise SetupError("reload_failed")
+    # It is a new object since the reload, and the panel itself was not changed.
+    new = data[entry_id][DATA_PANEL_SETUP]
+    new.snapshot, new.texts, new.sent_texts = snapshot, setup.texts, setup.sent_texts
+    return data[entry_id]
+
+
 def _chosen(items):
     if items is None:
         return None
@@ -380,24 +406,9 @@ async def ws_choose(hass, connection, msg):
         known_codes = old_codes | {n for n, item in snapshot.codes.items() if item.has_code or item.has_card}
         if set(devices or ()) - known_devices or set(codes or ()) - known_codes:
             raise SetupError("no_such_device")
-        entry = hass.config_entries.async_get_entry(entry_id)
-        await store_config(hass, entry, lambda data: changed_config(cu, snapshot, data, devices, codes))
-        data = hass.data[DOMAIN]
-        data[DATA_KEEP_PANEL] = True  # or the page would close while somebody looks at it
-        try:
-            loaded = await hass.config_entries.async_reload(entry_id)
-        finally:
-            data.pop(DATA_KEEP_PANEL)
-        if devices is not None:
-            forget_devices(hass, entry_id, old_devices - set(devices))
-        if codes is not None:
-            forget_codes(hass, cu, {n for n in old_codes if 1 <= n <= MAX_POSITION} - set(codes))
-        if not loaded or not isinstance(data.get(entry_id), dict):
-            raise SetupError("reload_failed")
-        # It is a new object since the reload, and the panel itself was not changed.
-        new = data[entry_id][DATA_PANEL_SETUP]
-        new.snapshot, new.texts, new.sent_texts = snapshot, setup.texts, setup.sent_texts
-        return _answer(data[entry_id], ApplyResult({"choice": "saved"}))
+        return _answer(
+            await _store_choice(hass, runtime, entry_id, devices, codes), ApplyResult({"choice": "saved"})
+        )
 
     await _run(hass, connection, msg, choose)
 
@@ -445,7 +456,35 @@ class PanelCodeView(HomeAssistantView):
         elif not isinstance(code, str) or not re.fullmatch("[0-9]{4}", code) or code == REMOVE_CODE:
             raise SetupError("invalid_code")
         applied = await setup.set_user_code(position, code, data["read_at"])
-        return await _applied(self._hass, runtime, entry_id, applied)
+        await _remember(self._hass, runtime, entry_id)
+        if code == REMOVE_CODE and applied.results == {"code": "saved"}:
+            runtime = await self._forget(runtime, entry_id, position, applied)
+        return _answer(runtime, applied)
+
+    async def _forget(self, runtime, entry_id: str, position: int, applied: ApplyResult):
+        """The panel has removed the code, so Home Assistant does not need it any more either."""
+        codes = {
+            n: {"name": item.get("name") or default_code_name(n)}
+            for n, item in configured_codes(runtime[DATA_JABLOTRON]._config).items()
+            if 1 <= n <= MAX_POSITION
+        }
+        if position not in codes:
+            return runtime
+        del codes[position]
+        applied.results["choice"] = "not_saved"
+        try:
+            if runtime[DATA_PANEL_SETUP].busy:
+                raise SetupError("busy")
+            runtime = await _store_choice(self._hass, runtime, entry_id, codes=codes)
+            applied.results["choice"] = "saved"
+        except Exception as err:
+            # Whatever happened here, the answer must tell that the panel was changed.
+            LOGGER.warning(f"A removed code could not be taken out of Home Assistant ({type(err).__name__})")
+            stored = isinstance(err, SetupError) and err.code == "reload_failed"
+            if stored:
+                applied.results["choice"] = "saved"
+            applied.problem = applied.problem or (err if stored else SetupError("still_in_ha"))
+        return runtime
 
 
 def async_setup_api(hass) -> None:

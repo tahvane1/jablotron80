@@ -621,16 +621,31 @@ class JablotronSetupPanel extends HTMLElement {
       const key = `code:${item.id}`, [use, name] = this._use(key, item, update);
       const gone = !item.in_panel && !data.missing.codes.includes(item.id);
       return [use, String(item.id), name, gone ? 'Not in the panel any more' : yesOrDash(item.has_code), yesOrDash(item.has_card),
-        ...(gone ? ['–', '–'] : this._reaction(key, item, data, update))];
+        ...(gone ? ['–', '–'] : this._reaction(key, item, data, update)),
+        el('button', {type: 'button', textContent: 'Remove…', 'aria-label': `Remove ${this._label(key)}`, disabled: this._reading || (!gone && data.missing.codes.length > 0), click: () => this._removeCode(item, gone)})];
     };
     return [
       actions,
       this._hint(data.codes, 'codes'),
       el('p', {className: 'note', textContent: data.section_lines.code}),
       this._help('code', data),
-      ...list(data.codes.map(row), data.missing.codes, 'No user codes are set.', ['In HA', 'Position', 'HA name', 'Code', 'Card', 'Reaction', data.has_sections.code ? 'Section' : 'PG output']),
+      ...list(data.codes.map(row), data.missing.codes, 'No user codes are set.', ['In HA', 'Position', 'HA name', 'Code', 'Card', 'Reaction', data.has_sections.code ? 'Section' : 'PG output', '']),
       ...this._codeForm(data),
     ];
+  }
+  // From the panel, and then from Home Assistant too. What the panel lost already is only removed here.
+  _removeCode(item, gone) {
+    const inHomeAssistant = item.in_ha ? 'Home Assistant forgets this user too: automations and dashboards that use it stop working, and all entities of the alarm are unavailable for some seconds.\n\n' : '';
+    if (this._reading || !window.confirm(`Remove ${this._label(`code:${item.id}`)}.\n\n${gone ? '' : 'The panel forgets the code and the card of this position.\n\n'}${inHomeAssistant}${gone ? 'The panel is not changed. Continue?' : WRITE_QUESTION}`)) return;
+    if (gone) {
+      const codes = this._snapshot.codes.filter(entry => entry.in_ha && entry.id !== item.id).map(({id, name}) => ({id, name}));
+      this._write({type: 'jablotron80/setup/choose', read_at: this._snapshot.read_at, codes}, () => 'Home Assistant', 'Saving, and starting the integration again…');
+    } else this._sendCode(item.id, null);
+  }
+  _sendCode(id, code) {
+    // By POST: WebSocket messages can end up in debug logs.
+    this._write({read_at: this._snapshot.read_at, id, code}, key => key === 'choice' ? 'Home Assistant' : code === null ? 'Removed from the panel' : 'Code', undefined,
+      body => this._hass.callApi('POST', 'jablotron80/panel_code', body));
   }
   _codeForm(data) {
     const names = new Map(data.codes.filter(item => item.in_panel).map(item => [item.id, item.name]));
@@ -642,15 +657,13 @@ class JablotronSetupPanel extends HTMLElement {
     const code = field('New code'), again = field('Repeat the code');
     const who = () => names.has(Number(position.value)) ? `of ${names.get(Number(position.value))} (position ${position.value})` : `at position ${position.value}`;
     const send = value => {
-      if (!window.confirm(`${value ? 'Set the code' : 'Remove the code and the card'} ${who()}.\n\n` +
+      if (!window.confirm(`Set the code ${who()}.\n\n` +
         (names.has(Number(position.value)) ? 'If somebody saved the old code in their Home Assistant account, they have to change it there.\n\n' : '') + WRITE_QUESTION)) return;
-      const message = {read_at: this._snapshot.read_at, id: Number(position.value), code: value};
       code.value = again.value = '';
-      // By POST: WebSocket messages can end up in debug logs.
-      this._write(message, () => 'Code', undefined, body => this._hass.callApi('POST', 'jablotron80/panel_code', body));
+      this._sendCode(Number(position.value), value);
     };
     return [
-      el('h2', {textContent: 'Set or remove a code'}),
+      el('h2', {textContent: 'Set a code'}),
       el('p', {className: 'note', textContent: 'The master and the service code can only be changed at the keypad.'}),
       ...(lost ? [el('p', {className: 'error', textContent: 'Not all codes were received, so none can be set. Read again.'})] : []),
       el('div', {className: 'bar below'}, position, code, again,
@@ -658,10 +671,6 @@ class JablotronSetupPanel extends HTMLElement {
           if (!/^\d{4}$/.test(code.value) || code.value === '0000') { this._complain('A code has 4 digits, and must not be 0000.'); return; }
           if (code.value !== again.value) { this._complain('The two codes are different.'); return; }
           send(code.value);
-        }}),
-        el('button', {type: 'button', textContent: 'Remove code and card', disabled: this._reading || lost, click: () => {
-          if (!names.has(Number(position.value))) { this._complain('Nothing is set at this position.'); return; }
-          send(null);
         }})),
     ];
   }

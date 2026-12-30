@@ -176,11 +176,22 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   typed('New code', '7391'); typed('Repeat the code', '7391'); page.button('Set code').click(); await pause();
   assert.equal(JSON.stringify(posts), JSON.stringify([['POST', 'jablotron80/panel_code', {entry_id: 'a', read_at: SNAPSHOT.read_at, id: 1, code: '7391'}]]));
   assert.match(page.text(), /Code: saved/); assert.equal(at('New code').value, undefined); assert.doesNotMatch(questions.join(), /7391/); assert.doesNotMatch(JSON.stringify(hass.calls), /7391/);
-  page.button('Remove code and card').click(); await pause(); assert.match(page.text(), /Nothing is set at this position/);
-  choose('Position of the code', 7); at('Position of the code').value = '7'; refusal = {code: 'x', message: 'Somebody is using a keypad.'};
-  page.button('Remove code and card').click(); await pause(); await pause();
-  assert.equal(JSON.stringify(posts[1][2]), JSON.stringify({entry_id: 'a', read_at: SNAPSHOT.read_at, id: 7, code: null})); assert.match(questions.at(-1), /of Anna \(position 7\)/);
+  assert.equal(at('Remove code and card'), undefined);
+  confirmed = false; at('Remove Anna (position 7)').click(); await pause(); assert.equal(posts.length, 1); confirmed = true;
+  assert.match(questions.at(-1), /^Remove Anna \(position 7\)\.\n\nThe panel forgets the code and the card.*\n\nHome Assistant forgets this user too/);
+  refusal = {code: 'x', message: 'Somebody is using a keypad.'};
+  at('Remove Anna (position 7)').click(); await pause(); await pause();
+  assert.equal(JSON.stringify(posts[1][2]), JSON.stringify({entry_id: 'a', read_at: SNAPSHOT.read_at, id: 7, code: null}));
   assert.match(page.text(), /Somebody is using a keypad/);
+  hass.callApi = async () => ({results: {code: 'saved', choice: 'saved'}, problem: null, snapshot: {...SNAPSHOT, codes: []}});
+  at('Remove Anna (position 7)').click(); await pause();
+  assert.match(page.text(), /Removed from the panel: saved.*Home Assistant: saved/); assert.equal(at('Remove Anna (position 7)'), undefined);
+  // what the panel lost already is only removed from Home Assistant
+  hass = hassWith({get: get({snapshot: {...SNAPSHOT, codes: [SNAPSHOT.codes[0], {...SNAPSHOT.codes[0], id: 9, name: 'Old', in_panel: false}]}}),
+    choose: async () => ({results: {choice: 'saved'}, problem: null, snapshot: SNAPSHOT})});
+  page = await open(hass); page.button('Codes').click(); at('Remove Old (position 9)').click(); await pause();
+  assert.match(questions.at(-1), /The panel is not changed/);
+  assert.equal(JSON.stringify(hass.calls.at(-1)), JSON.stringify({entry_id: 'a', type: 'jablotron80/setup/choose', read_at: SNAPSHOT.read_at, codes: [{id: 7, name: 'Anna'}]}));
 
   // the chosen value is explained, and the list of reactions stays open
   page = await open(hassWith({get: get({snapshot: SNAPSHOT})}));

@@ -75,6 +75,8 @@ SETUP_ERROR_MESSAGES = {
     "no_such_device": "The panel does not have one of these devices. Read the panel and try again.",
     "reload_failed": "Your choice was saved, but the integration did not start again. Look at its page under "
     "Devices & services.",
+    "still_in_ha": "The code was removed from the panel, but not from Home Assistant. Untick it here and press "
+    "Save to Home Assistant.",
     "not_possible": "This value cannot be set. Read from the panel, then try again.",
     "invalid_code": "A code has 4 digits, and must not be 0000.",
     "code_in_use": "This code is already used by somebody else, or it is the master or the service code.",

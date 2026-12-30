@@ -78,7 +78,11 @@ Assistant stops typing. It also tells you if any other value changed.
 
 ### User codes
 
-Removing a code removes the card of that position too. A code that is already in use is refused before anything is sent. If a
+**Remove…** in the row of a user removes the code and the card of that position from the panel. Once the panel has confirmed it, Home
+Assistant forgets the user too, together with the entity. The integration starts again for that, so its entities are
+unavailable for some seconds. To keep a user in the panel but not in Home Assistant, untick **In HA** instead.
+
+A code that is already in use is refused before anything is sent. If a
 person saved the old code in their Home Assistant account ([USER-CODES.md](USER-CODES.md)), they have to change it there.
 Cards can only be added at the keypad.
 
