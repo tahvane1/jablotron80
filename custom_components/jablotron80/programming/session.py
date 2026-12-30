@@ -611,6 +611,7 @@ class PanelSetup:
             abort=self._abort_check(),
             step_prefix=(b"\xa0\xff", b"\xa5\xff") if self._mode is Mode.NONE else b"\xa0\xff",
             answer_records=30,
+            after_status=True,
         )
         try:
             await self._wait(lambda: command._event.is_set() or self._closing.is_set(), SEQUENCE_TIMEOUT)
@@ -702,7 +703,7 @@ class PanelSetup:
 
     async def _enter(self, code: str) -> None:
         command = await self._cu.send_keypress_sequence(
-            "*0" + code, b"\xa1", b"\xb8\xff", max_retries=0, from_setup=True
+            "*0" + code, b"\xa1", b"\xb8\xff", max_retries=0, from_setup=True, after_status=True
         )
 
         def stopped_early() -> bool:
@@ -765,7 +766,11 @@ class PanelSetup:
         presses = 0
         while presses < LEAVE_PRESSES and now() < deadline:
             command = JablotronCommand(
-                name="Leave setup", code=b"\x8e", accepted_prefix=(b"\xa1\xff", b"\xa4\xff"), max_retries=0
+                name="Leave setup",
+                code=b"\x8e",
+                accepted_prefix=(b"\xa1\xff", b"\xa4\xff"),
+                max_retries=0,
+                after_status=True,
             )
             await self._cu._connection.add_command(command)
             try:

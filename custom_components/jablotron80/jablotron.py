@@ -26,6 +26,8 @@ RECONNECT_BACKOFF_SECONDS = 5
 # keypad beeps (0xA0-0xAF) that we did not cause ourselves mean somebody is using a keypad, so no
 # automatic query is started or sent until the bus has been free of them for this long.
 KEYPAD_HOLDOFF_SECONDS = 10.0
+# How many records a key of the setup waits for a status of the panel. After that it is sent anyway.
+STATUS_WAIT_RECORDS = 20
 # For this long after one of our own key presses, a frame with that same key is taken as its echo and a
 # beep as the panel's answer to it. Any other key is somebody else's, however recently we wrote.
 OWN_KEYPRESS_ECHO_SECONDS = 2.0
@@ -720,6 +722,9 @@ class JablotronCommand:
     step_prefix: Union[bytes, tuple] = b"\xa0\xff"  # the answer to every key but the last one
     max_records: int = 20
     answer_records: int = 10  # how many reads the answer to a key may take
+    # Send every key right after a status of the panel, when it is silent for a moment. A key that meets a message of
+    # the panel on the bus is lost, and with 12 keys that happens often.
+    after_status: bool = False
     # Retry budget for the send loop: 2 retries = 3 attempts in total.
     # Deliberately LOW by default. The arm/disarm key sequences carry the access
     # code, and the panel starts a tamper (sabotage) alarm after 10 unsuccessful
@@ -1037,6 +1042,8 @@ class JablotronConnection:
 
                         last = 0 if send_cmd.frame else len(send_cmd.code) - 1
                         for i in range(last + 1):
+                            if send_cmd.after_status:
+                                await self._wait_for_status(send_cmd)
                             if send_cmd.cancelled or send_cmd.abort is not None and send_cmd.abort():
                                 accepted = False
                                 break
@@ -1133,6 +1140,9 @@ class JablotronConnection:
                     self._cmd_q.task_done()
                     self._send_cmd = None
         await self.disconnect()
+
+    async def _wait_for_status(self, send_cmd: JablotronCommand) -> None:
+        """Wait until the bus is free. The adapter of a USB cable takes care of that itself."""
 
     async def read_until_found(self, prefix: Union[bytes, tuple], max_records: int = 10) -> bool:
         for i in range(max_records):
@@ -1320,6 +1330,16 @@ class JablotronConnectionSerial(JablotronConnection):
         self._log_detail(f"received record: {format_log_packet(data)}")
         ret_val.append(data)
         return ret_val
+
+    async def _wait_for_status(self, send_cmd: JablotronCommand) -> None:
+        for _ in range(STATUS_WAIT_RECORDS):
+            if send_cmd.cancelled or self._connection is None:
+                return
+            records = await self._read_data()
+            await self._forward_records(records)
+            # With more data waiting this one is old already.
+            if records and records[-1][:1] == b"\xed" and not getattr(self._connection, "in_waiting", 0):
+                return
 
     def _get_cmd(self, code: bytes) -> bytes:
         return code
@@ -3531,6 +3551,7 @@ class JA80CentralUnit(object):
         abort: Callable[[], bool] = None,
         step_prefix: Union[bytes, tuple] = b"\xa0\xff",
         answer_records: int = 10,
+        after_status: bool = False,
     ) -> JablotronCommand:
         if self.setup_active and not from_setup:
             raise JablotronException("The alarm panel is being configured. Try again when it is finished.")
@@ -3559,6 +3580,7 @@ class JA80CentralUnit(object):
             abort=abort,
             step_prefix=step_prefix,
             answer_records=answer_records,
+            after_status=after_status,
         )
         await self._connection.add_command(command)
         return command

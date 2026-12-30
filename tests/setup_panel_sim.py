@@ -62,6 +62,7 @@ class SimulatedPanel:
         self.lost_answers = set(lost_answers)  # numbers of the key presses whose answer gets lost
         self.refuse_writes = refuse_writes
         self.code_done = b"\xa1\xff"  # after the last key of a user code; not known yet
+        self.collisions, self.last_read = False, b""
         self.state = DISARMED
         self.programmed = []
         self.texts = [(1, b"KITCHEN"), (2, b"HALL\xc8"), (307, b"ANNA"), (720, b"HOME")]
@@ -76,6 +77,9 @@ class SimulatedPanel:
     def write(self, data):
         self.writes.append(data[0])
         if self.muted:
+            return
+        if self.collisions and len(data) == 1 and data[0] != GET_SETTINGS and (self.queue or self.last_read[:1] != b"\xed"):
+            self.queue.append(b"\xed\x40\xff")  # both the key and a status of the panel are destroyed
             return
         if len(data) > 1:  # a frame of a computer
             if self.echo_frames:
@@ -188,7 +192,12 @@ class SimulatedPanel:
         time.sleep(0.0005)
         if self.muted:
             return b"\xc6\xff"
-        return self.queue.pop(0) if self.queue else rec(0xED, self.state, 0, 0, 0x01, 0, 0, 0)
+        self.last_read = self.queue.pop(0) if self.queue else rec(0xED, self.state, 0, 0, 0x01, 0, 0, 0)
+        return self.last_read
+
+    @property
+    def in_waiting(self):
+        return sum(map(len, self.queue))
 
     def flush(self):
         pass

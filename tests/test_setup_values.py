@@ -324,6 +324,17 @@ def test_unanswered_key_of_a_code_is_explained(api):  # noqa: F811
     _scenario(api, panel, scenario)
 
 
+def test_keys_do_not_collide_with_the_messages_of_the_panel(api):  # noqa: F811
+    panel = SimulatedPanel()
+
+    async def scenario(t):
+        panel.collisions = True
+        assert (await t.post(entry_id="a", id=7, code=None))[1]["results"] == {"code": "saved"}
+        assert (await t.change(_setting("20", 5)))["results"] == {"setting:20": "saved"}
+
+    _scenario(api, panel, scenario)
+
+
 def test_refused_user_code_is_not_saved_and_the_typed_keys_are_cleared(api):  # noqa: F811
     panel = SimulatedPanel(refuse_writes=True)
 
