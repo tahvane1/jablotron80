@@ -76,6 +76,19 @@ for each change:
 No key is ever sent twice, because a repeated digit could program something else. If somebody presses a key meanwhile, Home
 Assistant stops typing. It also tells you if any other value changed.
 
+### System split
+
+This setting decides what the sections A, B and C mean, so it changes much more than itself: which detectors are armed when, what a
+code or a keyfob controls, some actions of the schedule, some functions of the outputs, and the alarm entities of Home Assistant.
+
+- It is written alone. Before that, the page lists everything that will mean something else.
+- Home Assistant then starts the integration again, so that its alarm entities match. With **Split** there are two of them. Entities
+  of sections that do not exist any more are removed. Dashboards and automations that use the alarm may need changes.
+- Afterwards, check the sections of all devices and codes, then arm and disarm once and look whether the right detectors are active.
+- If the split was changed at the keypad, press **Read from panel**. Home Assistant then follows in the same way.
+
+A backup can only be loaded with the system split that it was made with.
+
 ### User codes
 
 **Remove…** in the row of a user removes the code and the card of that position from the panel. Once the panel has confirmed it, Home
@@ -99,7 +112,7 @@ Nothing else of the setup is available to automations.
 
 - The master and the service code: a failure halfway would lock out Home Assistant. Change them at the keypad, and the
   master code in the integration too.
-- The system split, engineer reset, social alarm, and service mode with two codes.
+- Engineer reset, social alarm, and service mode with two codes.
 - The reset jumper can only be switched on. It is the way back into the panel after a lost code.
 
 ## Backup

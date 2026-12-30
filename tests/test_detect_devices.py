@@ -338,6 +338,26 @@ def test_page_shows_the_names_given_in_home_assistant(loaded, api, monkeypatch):
     assert [item["name"] for item in page["codes"]] == ["Anna"]
 
 
+@pytest.mark.parametrize("mode, gone", [
+    ("Split", []), ("Partial", ["alarm_control_panel 1"]), ("Unsplit", ["alarm_control_panel 1", "sensor zone.1", "sensor zone.2"]),
+])  # fmt: skip
+def test_entities_of_missing_sections_are_removed(monkeypatch, mode, gone):
+    from custom_components.jablotron80.programming.devices import forget_sections
+
+    unit, removed = build_unit(), []
+    unit.mode = mode
+    er = ModuleType("homeassistant.helpers.entity_registry")
+    prefix = f"{DOMAIN}.{unit.serial_port}."
+    er.async_get = lambda hass: SimpleNamespace(
+        async_get_entity_id=lambda platform, _domain, unique_id: f"{platform} {unique_id.removeprefix(prefix)}",
+        async_remove=removed.append,
+    )
+    monkeypatch.setitem(sys.modules, er.__name__, er)
+    monkeypatch.setattr(sys.modules["homeassistant.helpers"], "entity_registry", er, raising=False)
+    forget_sections(None, unit)
+    assert removed == gone
+
+
 @pytest.mark.parametrize("single_owner", [False, True])
 def test_forgetting_a_device_spares_the_others(monkeypatch, single_owner):
     dr, er = ModuleType("homeassistant.helpers.device_registry"), ModuleType(

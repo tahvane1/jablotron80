@@ -49,6 +49,11 @@ _VALUES = {
         0: "After A, B, ABC or *1 to *4, a code or card is needed.",
         1: "Everybody at a keypad can arm. Disarming still needs a code or card.",
     },
+    "66": {
+        0: "All intruder detectors are armed and disarmed together. Sections do nothing.",
+        1: "For staying at home: arm only A, or A and B. Disarming always disarms everything.",
+        2: "Two systems in one building, e.g. for two families. C is for shared rooms.",
+    },
     "65": {
         0: "The normal exit and entrance delays apply.",
         1: "Every detector at the addresses 1 to 5, wired or wireless, is one. Use it only for doors.",

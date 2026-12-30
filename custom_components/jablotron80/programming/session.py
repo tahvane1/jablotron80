@@ -79,6 +79,7 @@ SETUP_ERROR_MESSAGES = {
     "Save to Home Assistant.",
     "not_possible": "This value cannot be set. Read from the panel, then try again.",
     "invalid_code": "A code has 4 digits, and must not be 0000.",
+    "split_alone": "Write the system split alone, without other changes, because it changes what they mean.",
     "code_in_use": "This code is already used by somebody else, or it is the master or the service code.",
     "texts_need_serial": "Keypad texts can only be used with a serial cable (JA-80T).",
     "text_not_possible": "These texts cannot be written. A text has up to 16 letters, digits and common signs, "
@@ -123,6 +124,7 @@ class PanelSetup:
 
     def __init__(self, cu: JA80CentralUnit, on_stuck: Callable[[], None]) -> None:
         self._cu = cu
+        self.loaded_mode = cu.mode  # the system split that the entities were made for
         self._on_stuck = on_stuck
         self._task: Optional[asyncio.Task] = None
         self._closing = asyncio.Event()

@@ -1,8 +1,14 @@
 """Turn a snapshot into plain values for the setup page."""
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
-from ..const import CONFIGURATION_REQUIRE_CODE_TO_ARM
+from ..const import (
+    CONFIGURATION_REQUIRE_CODE_TO_ARM,
+    DEVICE_KEY_FOB,
+    DEVICE_KEYPAD,
+    DEVICE_SIREN_INDOOR,
+    DEVICE_SIREN_OUTDOOR,
+)
 from ..jablotron import JA80CentralUnit
 from .devices import (
     DEVICE_TYPES,
@@ -17,6 +23,7 @@ from .registry import (
     PG_CONTROL,
     REACTIONS,
     SETTINGS,
+    SPLIT,
     schedule_action_text,
     schedule_choices,
     section_choices,
@@ -61,6 +68,78 @@ def _note(cu: JA80CentralUnit, record: str, value: Optional[int]) -> Optional[st
         "This is the rule for the keypads. Home Assistant does not ask for a code: it enters the stored master code, "
         'because "Require code to arm" is not ticked in the integration\'s options.'
     )
+
+
+# What a section (A, B, C) means, by system split
+_DETECTORS = {
+    0: ["armed together with everything"] * 3,
+    1: ["armed with A, B and ABC", "armed with B and ABC", "armed only with ABC"],
+    2: ["armed with section A", "armed with section B", "armed only while A and B are both armed"],
+}
+_KEY_FOBS = {
+    0: ["arms and disarms everything"] * 3,
+    1: ["arms A, or A and B; does not disarm"] * 2 + ["arms and disarms everything"],
+    2: ["controls only section A", "controls only section B", "controls everything"],
+}
+_CODES = {
+    0: ["controls everything"] * 3,
+    1: ["controls everything"] * 3,
+    2: ["controls only section A", "controls only section B", "controls everything"],
+}
+_ALARMS = {
+    0: "one alarm, armed as a whole",
+    1: "one alarm: arm home is A, arm night is A and B, arm away is everything",
+    2: "two alarms, A with C and B with C",
+}
+_USES_SECTION = {"devices": (1, 5, 6, 7, 9), "codes": (1, 7, 9)}
+_NO_SECTION = (DEVICE_KEYPAD, DEVICE_SIREN_INDOOR, DEVICE_SIREN_OUTDOOR)
+_NAMES_IN_A_LINE = 10
+
+
+def split_effects(data: Dict[str, Any], snapshot: PanelSnapshot) -> Dict[int, List[str]]:
+    """What another system split would change, for every value but the present one. ``data`` comes from describe()."""
+    now = snapshot.settings.get(SPLIT)
+    if now not in _ALARMS:
+        return {}
+
+    def action(value: int, split: int) -> Optional[str]:
+        return "not possible" if split == 0 and value in (3, 4) else schedule_action_text(value, split)
+
+    def lines(new: int) -> List[str]:
+        groups: Dict[tuple, List[str]] = {}
+        for kind, what in (("devices", "Addresses"), ("codes", "Users")):
+            for item in data[kind]:
+                section = item["section_value"]
+                if not item["in_panel"] or item["reaction_value"] not in _USES_SECTION[kind]:
+                    continue
+                if section not in (1, 2, 3) or item.get("type") in _NO_SECTION:
+                    continue
+                table = (
+                    _CODES if kind == "codes" else _KEY_FOBS if item["type"] == DEVICE_KEY_FOB else _DETECTORS
+                )
+                change = what, table[now][section - 1], table[new][section - 1]
+                groups.setdefault(change, []).append(f"{item['id']} ({item['name']})")
+        found = []
+        for (what, old_text, new_text), names in groups.items():
+            if old_text != new_text:
+                more = len(names) - _NAMES_IN_A_LINE
+                listed = ", ".join(names[:_NAMES_IN_A_LINE]) + (f" and {more} more" if more > 0 else "")
+                found.append(f"{what} {listed}: {old_text} → {new_text}")
+        for slot, item in sorted(snapshot.schedule.items()):
+            old_text, new_text = action(item.action, now), action(item.action, new)
+            if item.action and old_text != new_text:
+                found.append(f"Schedule at {item.hour:02d}:{item.minute:02d}: {old_text} → {new_text}")
+        for record in ("23", "24"):
+            value = snapshot.settings.get(record)
+            if value is not None:
+                old_text, new_text = (
+                    value_text(record, value, {**snapshot.settings, SPLIT: split}) for split in (now, new)
+                )
+                if old_text != new_text:
+                    found.append(f"{SETTINGS[record].name}: {old_text} → {new_text}")
+        return [*found, f"Home Assistant: {_ALARMS[now]} → {_ALARMS[new]}"]
+
+    return {value: lines(value) for value in _ALARMS if value != now}
 
 
 def describe(cu: JA80CentralUnit, snapshot: PanelSnapshot) -> Dict[str, Any]:

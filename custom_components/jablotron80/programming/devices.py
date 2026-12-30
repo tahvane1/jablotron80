@@ -243,6 +243,22 @@ def forget_codes(hass, cu: JA80CentralUnit, positions) -> None:
             entities.async_remove(entity_id)
 
 
+def forget_sections(hass, cu: JA80CentralUnit) -> None:
+    """Remove the entities of sections that the system split does not have any more."""
+    from homeassistant.helpers import entity_registry as er
+
+    entities = er.async_get(hass)
+    gone = []
+    if cu.mode != JA80CentralUnit.SYSTEM_MODE_SPLIT:
+        gone.append(("alarm_control_panel", "1"))  # the second alarm
+    present = {zone._id for zone in cu.zones}
+    gone.extend(("sensor", f"zone.{section}") for section in (1, 2, 3) if section not in present)
+    for platform, name in gone:
+        entity_id = entities.async_get_entity_id(platform, DOMAIN, f"{DOMAIN}.{cu.serial_port}.{name}")
+        if entity_id is not None:
+            entities.async_remove(entity_id)
+
+
 def forget_devices(hass, entry_id: str, positions) -> None:
     """Remove devices that the user took out, together with their entities."""
     from homeassistant.helpers import device_registry as dr, entity_registry as er

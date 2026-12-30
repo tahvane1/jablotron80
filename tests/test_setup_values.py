@@ -5,6 +5,7 @@ import json
 import logging
 import time
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -14,7 +15,7 @@ from custom_components.jablotron80.const import DATA_JABLOTRON, DATA_PANEL_SETUP
 from custom_components.jablotron80.programming.devices import refreshed_config
 from custom_components.jablotron80.programming.registry import SETTINGS, setting_choices
 from custom_components.jablotron80.programming.session import PanelSetup
-from custom_components.jablotron80.programming.view import describe
+from custom_components.jablotron80.programming.view import describe, split_effects
 from setup_panel_sim import DEFAULT_DUMP, DISARMED, SERVICE, SimulatedPanel, build_unit, rec, running_unit
 from test_setup_api import Connection, _hass, api, short_waits  # noqa: F401
 from test_setup_session import _fails, _until  # noqa: F401
@@ -91,7 +92,7 @@ def test_every_offered_value_survives_the_round_trip(api):  # noqa: F811
 
 def test_dangerous_settings_are_never_offered():
     settings = fed(*DEFAULT_DUMP).settings
-    for record in ("66", "686", "687", "697"):
+    for record in ("686", "687", "697"):
         assert setting_choices(record, settings) == {}
     assert list(setting_choices("28", settings)) == [1], "the reset jumper can only be switched on"
     assert setting_choices("23", {}) == {
@@ -104,7 +105,8 @@ def test_dangerous_settings_are_never_offered():
 @pytest.mark.parametrize(
     "change",
     [
-        _setting("66", 2),
+        _setting("66", 3),
+        _setting("697", 1),
         _setting("28", 0),
         _setting("20", 0),
         _setting("30", 5),
@@ -124,6 +126,117 @@ def test_impossible_values_are_refused_before_anything_is_sent(api, change):  # 
         assert await t.change(change) == "not_possible" and panel.writes == []
 
     _scenario(api, panel, scenario)
+
+
+def test_system_split_is_changed_alone(api):  # noqa: F811
+    panel = SimulatedPanel()
+
+    async def scenario(t):
+        assert await t.change(_setting("66", 1), _setting("20", 5)) == "split_alone" and panel.writes == []
+        assert (await t.change(_setting("66", 1)))["results"] == {"setting:66": "saved"}
+        assert panel.programmed == ["661"] and t.unit.mode == "Partial"
+
+    _scenario(api, panel, scenario)
+
+
+def _split_restart(t, api, monkeypatch, works=True):  # noqa: F811
+    """What Home Assistant does when the integration starts again."""
+    calls = []
+
+    async def store_choice(hass, runtime, entry_id):
+        calls.append(runtime[DATA_JABLOTRON].mode)
+        if not works:
+            raise session.SetupError("reload_failed")
+        setup = PanelSetup(t.unit, lambda: None)
+        setup.snapshot = t.setup.snapshot
+        return {DATA_JABLOTRON: t.unit, DATA_PANEL_SETUP: setup}
+
+    t.hass.config_entries.async_get_entry = lambda entry_id: object()
+    monkeypatch.setattr(api, "_store_choice", store_choice)
+    monkeypatch.setattr(api, "_remember", AsyncMock())
+    monkeypatch.setattr(api, "forget_sections", lambda hass, cu: calls.append("forgotten"))
+    return calls
+
+
+def test_home_assistant_follows_the_system_split(api, monkeypatch):  # noqa: F811
+    async def scenario(t):
+        calls = _split_restart(t, api, monkeypatch)
+        assert (await t.change(_setting("20", 5)))["results"] == {"setting:20": "saved"} and calls == []
+        answer = await t.change(_setting("66", 2))
+        assert answer["results"] == {"setting:66": "saved", "choice": "saved"} and answer["problem"] is None
+        assert calls == ["Split", "forgotten"]
+
+    _scenario(api, SimulatedPanel(), scenario)
+
+
+def test_failed_restart_does_not_hide_that_the_split_was_changed(api, monkeypatch):  # noqa: F811
+    async def scenario(t):
+        _split_restart(t, api, monkeypatch, works=False)
+        answer = await t.change(_setting("66", 2))
+        assert answer["results"] == {"setting:66": "saved", "choice": "not_saved"}
+        assert "did not start again" in answer["problem"]
+
+    _scenario(api, SimulatedPanel(), scenario)
+
+
+def test_split_that_was_not_saved_restarts_nothing(api, monkeypatch):  # noqa: F811
+    async def scenario(t):
+        calls = _split_restart(t, api, monkeypatch)
+        t.unit._connection._connection.refuse_writes = True
+        assert (await t.change(_setting("66", 2)))["results"] == {"setting:66": "not_saved"} and calls == []
+
+    _scenario(api, SimulatedPanel(), scenario)
+
+
+def test_split_that_was_changed_at_a_keypad_is_followed_after_reading(api, monkeypatch):  # noqa: F811
+    panel = SimulatedPanel()
+
+    async def scenario(t):
+        calls = _split_restart(t, api, monkeypatch)
+        panel.state = SERVICE
+        assert panel._program("661") == [b"\xa1\xff"]
+        panel.state = DISARMED
+        connection = Connection()
+        await api.ws_read(t.hass, connection, {"id": 1, "type": "x", "entry_id": "a"})
+        assert connection.error is None and calls == ["Partial", "forgotten"]
+
+    _scenario(api, panel, scenario)
+
+
+def test_page_lists_what_another_split_changes():
+    unit = build_unit()
+    unit._config = {
+        "devices": {
+            "5": {"name": "Hall", "type": "key_fob", "model": "RC-86", "serial_number": "1"},
+            "6": {"name": "Pad", "type": "keypad", "model": "JA-81F", "serial_number": "2"},
+        }
+    }
+    unit.get_device(5).name, unit.get_device(6).name = "Hall", "Pad"
+    dump = [
+        *DEFAULT_DUMP,
+        rec(0xE6, 6, 6, 1),
+        *(rec(0xE6, 6, 0, 0, n, 0, 8, 1, 2, 3, n) for n in (5, 6, 7)),
+        rec(0xE6, 6, 1, 0, 1, 1, 3),
+        rec(0xE6, 6, 1, 0, 2, 3, 3),  # fire: always active
+        *(rec(0xE6, 6, 1, 0, n, 1, 1) for n in (5, 6, 7)),
+        rec(0xE6, 6, 2, 0, 7, 1, 2),
+        rec(0xE6, 6, 4, 2, 4, 2, 2, 3, 0),
+        rec(0xE6, 2, 3, 1),
+    ]
+    snapshot = fed(*dump)
+    data = describe(unit, snapshot)
+    effects = split_effects(data, snapshot)
+    assert set(effects) == {0, 2}
+    split = "\n".join(effects[2])
+    assert "1 (wired device 1)" in split and "armed only with ABC → armed only while A and B are both armed" in split
+    assert "5 (Hall): arms A, or A and B; does not disarm → controls only section A" in split
+    assert "2 (" not in split and "Pad" not in split, "fire and keypads do not depend on it"
+    assert "Users 7 (code 7 user): controls everything → controls only section B" in split
+    assert "Schedule at 22:30: Arm A and B → Arm B" in split
+    assert "Any section armed → Alarm in B" in split and "two alarms" in effects[2][-1]
+    unsplit = "\n".join(effects[0])
+    assert "Schedule at 22:30: Arm A and B → not possible" in unsplit and "Users" not in unsplit
+    assert split_effects(data, fed()) == {}
 
 
 def test_reactions_of_devices_and_codes(api):  # noqa: F811

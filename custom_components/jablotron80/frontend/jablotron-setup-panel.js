@@ -331,6 +331,7 @@ class JablotronSetupPanel extends HTMLElement {
   _writeChanges() {
     if (this._reading || !this._changes.size) return;
     const changes = [...this._changes];
+    if (this._changes.has('setting:66')) { this._writeSplit(); return; }
     if (!window.confirm(`${changes.flatMap(([key, value]) => this._changeText(key, value)).join('\n')}\n\n${SERVICE_QUESTION}`)) return;
     this._sendChanges(changes.map(([key, value]) => {
       const [kind, id] = key.split(':');
@@ -338,7 +339,20 @@ class JablotronSetupPanel extends HTMLElement {
     }));
   }
   _sendChanges(changes) {
-    this._write({type: 'jablotron80/setup/change', read_at: this._snapshot.read_at, changes}, key => this._label(key));
+    return this._write({type: 'jablotron80/setup/change', read_at: this._snapshot.read_at, changes}, key => key === 'choice' ? 'Home Assistant' : this._label(key));
+  }
+  // The system split changes what sections, schedule and outputs mean, so it is written alone and all of that is shown before.
+  async _writeSplit() {
+    if (this._changes.size > 1 || this._edits.size) { this._complain('Write the system split alone: set the other changes back, or write them first. They can mean something else afterwards.'); return; }
+    const value = this._changes.get('setting:66'), {missing, split_effects: effects} = this._snapshot;
+    const lines = [...this._changeText('setting:66', value), '', 'This also changes:', ...effects[value.value].map(line => `• ${line}`),
+      ...(missing.devices.length || missing.codes.length || missing.schedule.length ? ['Not everything was received, so this list is not complete.'] : []),
+      '', 'Fire, panic, tamper and 24-hour alarms work as before. The integration starts again afterwards. Dashboards and automations that use the alarm may need changes.'];
+    if (!window.confirm(`${lines.join('\n')}\n\n${SERVICE_QUESTION}`)) return;
+    await this._sendChanges([{kind: 'setting', id: '66', ...value}]);
+    if (this._item('setting:66')?.value !== value.value || !this._outcome) return;
+    this._outcome.push('Now check the sections of all devices and codes and the schedule. Then arm and disarm once, and look whether the right detectors are active.');
+    this._render(); this._showStatus();
   }
   _complain(text) { this._error = text; this._outcome = null; this._render(); this._showStatus(); }
   // The buttons at the top of a tab, and what to call after every edit. The edits of all tabs are written together.
@@ -582,6 +596,10 @@ class JablotronSetupPanel extends HTMLElement {
     try { file = JSON.parse(text); } catch { file = null; }
     if (file?.format !== 'jablotron80-setup' || file.version !== 1) { this._complain('This is not a backup of this page.'); return; }
     const data = this._snapshot, number = value => Number.isInteger(value);
+    const split = this._item('setting:66'), old = (file.settings || []).find(item => item.record === '66');
+    if (split && number(old?.value) && old.value !== split.value) {
+      this._complain(`This backup was made with another system split${typeof old.text === 'string' ? ` (${old.text})` : ''}, so its values mean something else. Change the system split first, then load the backup again.`); return;
+    }
     let skipped = 0;
     for (const old of file.settings || []) {
       const item = this._item(`setting:${old.record}`);

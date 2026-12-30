@@ -7,7 +7,7 @@ from custom_components.jablotron80.programming.registry import REACTIONS, SETTIN
 
 
 @pytest.mark.parametrize("split", [0, 1, 2])
-@pytest.mark.parametrize("record", ["23", "24", "30", "65", "681"])
+@pytest.mark.parametrize("record", ["23", "24", "30", "65", "66", "681"])
 def test_every_choice_is_explained(record, split):
     settings = {"66": split}
     choices = setting_choices(record, settings)

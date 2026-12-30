@@ -364,8 +364,9 @@ def schedule_choices(split: Optional[int]) -> Dict[int, str]:
     return {action: schedule_action_text(action, split) for action in _SCHEDULE_CHOICES.get(split, ())}
 
 
-# Shown, but not to be changed here: a wrong value can lock the panel, or changes what every other value means.
-_READ_ONLY = {"66", "686", "687", "697"}
+# Shown, but not to be changed here: a wrong value can lock the panel.
+_READ_ONLY = {"686", "687", "697"}
+SPLIT = "66"  # is changed alone, because other values mean something else afterwards
 _NO_VALUE_BELOW = {"28": 1}  # the reset jumper can only be switched on: it is the way back after a lost code
 
 WARNINGS = {

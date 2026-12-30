@@ -218,6 +218,23 @@ const get = answer => async () => ({panels: panels.slice(0, 1), entry_id: 'a', b
   assert.equal(JSON.stringify(page._changes.get('device:5')), JSON.stringify({reaction: 1, section: 3}));
   assert.match(page._changeText('device:5', page._changes.get('device:5'))[0], /: PG control, PGX → Natural$/);
 
+  // the system split is written alone, and the page tells what else it changes
+  const splitItem = {record: '66', group: 'Arming', name: 'System split', about: '', value: 1, text: 'Partial arming', note: null, choices: [{value: 0, text: 'Unsplit'}, {value: 1, text: 'Partial arming'}, {value: 2, text: 'Split'}]};
+  const withSplit = {...SNAPSHOT, settings: [...SNAPSHOT.settings, splitItem], split_effects: {0: ['zero'], 2: ['Users 7 (Anna): everything → B', 'two alarms']}};
+  hass = hassWith({get: get({snapshot: withSplit}), change: async () => ({problem: null, results: {'setting:66': 'saved', choice: 'saved'},
+    snapshot: {...withSplit, settings: [...SNAPSHOT.settings, {...splitItem, value: 2, text: 'Split'}]}})});
+  page = await open(hass);
+  const pick = (name, value) => page.shadowRoot.all(item => item.attributes['aria-label'] === name)[0].listeners.change({target: {value: String(value)}});
+  pick('System split', 2); pick('Exit delay', 4); page.button('Write 2 changes to panel').click(); await pause();
+  assert.match(page.text(), /Write the system split alone/); assert.equal(hass.calls.length, 1);
+  pick('Exit delay', 3); confirmed = false; page.button('Write to panel').click(); await pause(); assert.equal(hass.calls.length, 1); confirmed = true;
+  assert.match(questions.at(-1), /^System split: Partial arming → Split\n\nThis also changes:\n• Users 7 \(Anna\): everything → B\n• two alarms\n/); assert.match(questions.at(-1), /service mode/);
+  page.button('Write to panel').click(); await pause();
+  assert.equal(JSON.stringify(hass.calls.at(-1).changes), JSON.stringify([{kind: 'setting', id: '66', value: 2}]));
+  assert.match(page.text(), /System split: saved.*Home Assistant: saved.*Now check the sections/);
+  await page._restore(JSON.stringify({format: 'jablotron80-setup', version: 1, settings: [{record: '66', value: 1, text: 'Partial arming'}, {record: '20', value: 4}]}));
+  assert.match(page.text(), /another system split \(Partial arming\)/); assert.equal(page._changes.size, 0);
+
   // the backup holds what the page shows, and loading it only fills the fields
   hass = hassWith({get: get({snapshot: {...SNAPSHOT, settings: [{...SNAPSHOT.settings[0], value: 4, text: '40 s'}, SNAPSHOT.settings[1]],
     schedule: [SNAPSHOT.schedule[0], {...SNAPSHOT.schedule[1], value: 0, action: 'Nothing', time: '00:00'}]}}),

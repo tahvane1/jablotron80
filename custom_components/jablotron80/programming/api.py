@@ -27,16 +27,17 @@ from .devices import (
     default_code_name,
     forget_codes,
     forget_devices,
+    forget_sections,
     given_names,
     panel_devices,
     refreshed_config,
     store_config,
 )
-from .registry import SETTINGS, schedule_choices
+from .registry import SETTINGS, SPLIT, schedule_choices
 from .session import REMOVE_CODE, ApplyResult, Mode, SetupError
 from .snapshot import MAX_POSITION, SCHEDULE_SLOTS, ScheduleSlot
 from .texts import MAX_LENGTH, OTHER_TEXTS
-from .view import describe
+from .view import describe, split_effects
 
 LOGGER = logging.getLogger(__package__)
 _DATA_READY = "setup_api_ready"
@@ -76,6 +77,7 @@ def _snapshot(hass, runtime, entry_id: str):
     for kind, names in given_names(hass, entry_id, runtime[DATA_JABLOTRON]).items():
         for item in described[kind]:
             item["name"] = names.get(item["id"], item["name"])
+    described["split_effects"] = split_effects(described, snapshot)
     described["clock_minutes_off"] = None
     if snapshot.clock is not None:
         local = dt_util.as_local(snapshot.read_at).replace(tzinfo=None)
@@ -120,6 +122,7 @@ async def ws_read(hass, connection, msg):
     async def read(runtime):
         await runtime[DATA_PANEL_SETUP].read(with_texts=True)
         await _remember(hass, runtime, msg["entry_id"])
+        runtime = await _follow_split(hass, runtime, msg["entry_id"])
         return {"snapshot": _snapshot(hass, runtime, msg["entry_id"]), "texts": _texts(runtime)}
 
     await _run(hass, connection, msg, read)
@@ -169,7 +172,29 @@ def _with_sent_texts(config, sent_texts):
 
 async def _applied(hass, runtime, entry_id: str, applied: ApplyResult):
     await _remember(hass, runtime, entry_id)
+    split = f"setting:{SPLIT}" in applied.results
+    try:
+        new = await _follow_split(hass, runtime, entry_id)
+        if split and new is not runtime:
+            applied.results["choice"] = "saved"
+        runtime = new
+    except Exception as err:
+        # Whatever happened here, the answer must tell what became of the changes in the panel.
+        LOGGER.warning(f"The alarm entities do not match the system split yet ({type(err).__name__})")
+        if split:
+            applied.results["choice"] = "not_saved"
+        applied.problem = applied.problem or SetupError("reload_failed")
     return _answer(hass, runtime, entry_id, applied)
+
+
+async def _follow_split(hass, runtime, entry_id: str):
+    """The alarm entities depend on the system split. If it changed, here or at a keypad, start again."""
+    cu, setup = runtime[DATA_JABLOTRON], runtime[DATA_PANEL_SETUP]
+    if cu.mode == setup.loaded_mode or hass.config_entries.async_get_entry(entry_id) is None:
+        return runtime
+    runtime = await _store_choice(hass, runtime, entry_id)
+    forget_sections(hass, runtime[DATA_JABLOTRON])
+    return runtime
 
 
 def _answer(hass, runtime, entry_id: str, applied: ApplyResult):
@@ -329,6 +354,8 @@ async def ws_change(hass, connection, msg):
         setup = runtime[DATA_PANEL_SETUP]
         if setup.snapshot is None:
             raise SetupError("outdated")
+        if len(msg["changes"]) > 1 and any(item["id"] == SPLIT for item in msg["changes"]):
+            raise SetupError("split_alone")
         try:
             changes = {
                 f"{item['kind']}:{item['id']}": _change(setup.snapshot, item) for item in msg["changes"]
