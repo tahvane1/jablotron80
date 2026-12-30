@@ -717,6 +717,7 @@ class JablotronCommand:
     code: str = None
     complete_prefix: str = None
     accepted_prefix: Union[bytes, tuple] = None  # a tuple means "any of these"
+    step_prefix: Union[bytes, tuple] = b"\xa0\xff"  # the answer to every key but the last one
     max_records: int = 20
     # Retry budget for the send loop: 2 retries = 3 attempts in total.
     # Deliberately LOW by default. The arm/disarm key sequences carry the access
@@ -1038,7 +1039,7 @@ class JablotronConnection:
                             if send_cmd.cancelled or send_cmd.abort is not None and send_cmd.abort():
                                 accepted = False
                                 break
-                            accepted_prefix = send_cmd.accepted_prefix if i == last else b"\xa0\xff"
+                            accepted_prefix = send_cmd.accepted_prefix if i == last else send_cmd.step_prefix
 
                             if send_cmd.code is not None:
                                 cmd = (
@@ -3527,6 +3528,7 @@ class JA80CentralUnit(object):
         purpose: str = None,
         from_setup: bool = False,
         abort: Callable[[], bool] = None,
+        step_prefix: Union[bytes, tuple] = b"\xa0\xff",
     ) -> JablotronCommand:
         if self.setup_active and not from_setup:
             raise JablotronException("The alarm panel is being configured. Try again when it is finished.")
@@ -3553,6 +3555,7 @@ class JA80CentralUnit(object):
             max_retries=max_retries,
             purpose=purpose,
             abort=abort,
+            step_prefix=step_prefix,
         )
         await self._connection.add_command(command)
         return command

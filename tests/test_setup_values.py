@@ -244,6 +244,37 @@ def test_user_codes_are_for_administrators(api):  # noqa: F811
     _scenario(api, panel, scenario)
 
 
+def test_removing_a_code_when_the_last_answer_is_a_step_too(api):  # noqa: F811
+    panel = SimulatedPanel()
+    panel.code_done = b"\xa5\xff"
+
+    async def scenario(t):
+        _, result = await t.post(entry_id="a", id=7, code=None)
+        assert result["results"] == {"code": "saved"} and result["problem"] is None
+        assert panel.programmed == ["*61234070000"] and result["snapshot"]["codes"] == []
+
+    _scenario(api, panel, scenario)
+
+
+def test_failed_reading_after_a_code_does_not_blame_the_master_code(api, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(session, "MODE_TIMEOUT", 0.3)
+    panel = SimulatedPanel()
+    original = panel._user_code
+
+    def user_code(keys):
+        panel.refuse = len(keys) == 10
+        return original(keys)
+
+    panel._user_code = user_code
+
+    async def scenario(t):
+        _, result = await t.post(entry_id="a", id=7, code=None)
+        assert result["results"] == {"code": "unknown"}
+        assert "master code is right" in result["problem"] and "Check the master" not in result["problem"]
+
+    _scenario(api, panel, scenario)
+
+
 def test_refused_user_code_is_not_saved_and_the_typed_keys_are_cleared(api):  # noqa: F811
     panel = SimulatedPanel(refuse_writes=True)
 

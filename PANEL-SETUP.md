@@ -170,6 +170,7 @@ The page shows only whether a user has a code or a card. PINs and card numbers n
 | The panel is busy with another command. | Try again. If it stays, reload the integration. |
 | The panel did not answer every key. | Try again. The code was not entered completely, so this does not count as a wrong code. |
 | The panel did not enter maintenance mode. | Usually the master code was changed on the keypad. Correct it in the integration. |
+| The panel could not be read after this change. | The master code is right. Press **Read from panel** and look whether the code was changed. |
 | The panel did not enter service mode. | The service code was probably changed at the keypad. Read from the panel, then try again. |
 | This panel wants the service and the master code for service mode. | Only reading, the clock, the schedule and user codes work. |
 | The panel refused a code 3 times. | Correct the code first, then reload the integration. After 10 wrong codes in a row the panel raises a tamper alarm, so Home Assistant stops at 3. |

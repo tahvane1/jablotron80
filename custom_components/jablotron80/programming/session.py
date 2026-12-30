@@ -48,6 +48,7 @@ POLL_INTERVAL = 0.1
 LEAVE_PRESSES = 3
 REMOVE_CODE = "0000"
 CLOCK_TOLERANCE = timedelta(minutes=2)
+CODE_PAUSE = 3.0  # after changing a user code. A JA-80K once refused to enter a mode right after such keys.
 # The panel raises a tamper alarm after 10 wrong codes in a row, whoever entered them.
 MAX_REFUSALS = 3
 
@@ -64,6 +65,8 @@ SETUP_ERROR_MESSAGES = {
     "no_service_code": "The service code is not known. Read from the panel, then try again.",
     "service_needs_both": "This panel wants the service and the master code for service mode. "
     "Home Assistant cannot do that yet, so change this at the keypad.",
+    "not_read_back": "The panel could not be read after this change, so it is not known whether it was saved. "
+    "The master code is right. Read from the panel to see the result.",
     "too_many_refusals": "The panel refused a code 3 times. More tries could cause a tamper alarm. "
     "Check the codes, then reload the integration.",
     "read_incomplete": "The panel did not send all of its settings. Try again.",
@@ -549,11 +552,15 @@ class PanelSetup:
                 raise
             problem = err
         if after is None:
+            if mode is Mode.NONE:
+                await self._wait(self._closing.is_set, CODE_PAUSE)
             await self._settle()
             try:
                 after = await self._session(lambda: self._read_settings(expected_code))
                 problem = None
             except SetupError as err:
+                if err.code == "mode_refused" and before is not None:
+                    err = SetupError("not_read_back")  # the same code was right a moment ago
                 # The first problem says more, e.g. that the panel is still in the mode.
                 problem = problem or err
 
@@ -589,7 +596,13 @@ class PanelSetup:
         if self._closing.is_set() or not await self._wait(self._in_mode, LEAVE_TIMEOUT):
             return False
         command = await self._cu.send_keypress_sequence(
-            keys, b"\xa1", max_retries=0, from_setup=True, abort=self._abort_check()
+            keys,
+            # Outside the modes A5 means that a part of the keys is right, e.g. the master code (OLink: next part).
+            (b"\xa1", b"\xa5") if self._mode is Mode.NONE else b"\xa1",
+            max_retries=0,
+            from_setup=True,
+            abort=self._abort_check(),
+            step_prefix=(b"\xa0\xff", b"\xa5\xff") if self._mode is Mode.NONE else b"\xa0\xff",
         )
         try:
             await self._wait(lambda: command._event.is_set() or self._closing.is_set(), SEQUENCE_TIMEOUT)
@@ -699,7 +712,8 @@ class PanelSetup:
             raise SetupError("panel_unavailable")
         elif self._disarmed():
             self._refusals += 1
-            LOGGER.warning(f"The panel did not enter {self._mode.value} mode")
+            answers = " ".join(f"{answer:02x}" for answer in command.answers) or "none"
+            LOGGER.warning(f"The panel did not enter {self._mode.value} mode; answers: {answers}")
             raise SetupError("service_refused" if self._mode is Mode.SERVICE else "mode_refused")
         else:
             raise SetupError("not_disarmed")

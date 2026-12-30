@@ -31,6 +31,7 @@ from test_setup_snapshot import fed
 @pytest.fixture(autouse=True)
 def short_waits(monkeypatch):
     monkeypatch.setattr(session, "QUIET_TIME", 0.05)
+    monkeypatch.setattr(session, "CODE_PAUSE", 0.05)
 
 
 @pytest.fixture

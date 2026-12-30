@@ -23,6 +23,7 @@ def short_waits(monkeypatch):
         "POLL_INTERVAL": 0.005,
         "SEQUENCE_TIMEOUT": 5.0,
         "QUIET_TIME": 0.05,
+        "CODE_PAUSE": 0.05,
     }.items():
         monkeypatch.setattr(session, name, value)
 

@@ -61,6 +61,7 @@ class SimulatedPanel:
         self.dump, self.refuse, self.ignore_esc, self.mute_after = dump, refuse, ignore_esc, mute_after
         self.lost_answers = set(lost_answers)  # numbers of the key presses whose answer gets lost
         self.refuse_writes = refuse_writes
+        self.code_done = b"\xa1\xff"  # after the last key of a user code; not known yet
         self.state = DISARMED
         self.programmed = []
         self.texts = [(1, b"KITCHEN"), (2, b"HALL\xc8"), (307, b"ANNA"), (720, b"HOME")]
@@ -140,6 +141,8 @@ class SimulatedPanel:
         if len(keys) == 4 and keys != self.master:
             self.typed = b""
             return [b"\xa4\xff"]
+        if len(keys) == 4:
+            return [b"\xa5\xff"]  # seen with a JA-80K: the code is right, go on
         if len(keys) < 10:
             return [b"\xa0\xff"]
         self.typed = b""
@@ -150,7 +153,7 @@ class SimulatedPanel:
         old = next(record for record in self.dump if record[:5] == bytes([0xE6, 6, 3, *position]))
         digits, card = ([F] * 4, [F] * 4) if code == "0000" else ([int(key) for key in code], list(old[9:13]))
         self._replace(rec(0xE6, 6, 3, *position, *digits, *card), 5)
-        return [b"\xa1\xff"]
+        return [self.code_done]
 
     def _program(self, keys):
         """The sequences of the manual. The clock and the schedule work in both modes, the rest in service mode."""
