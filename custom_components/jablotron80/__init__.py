@@ -5,6 +5,7 @@ from homeassistant.components.alarm_control_panel import (
 from homeassistant.components.binary_sensor import DOMAIN as PLATFORM_BINARY_SENSOR
 from homeassistant.components.sensor import DOMAIN as PLATFORM_SENSOR
 from homeassistant.components.button import DOMAIN as PLATFORM_BUTTON
+from homeassistant.components.event import DOMAIN as PLATFORM_EVENT
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, config_validation as cv
@@ -30,6 +31,7 @@ PLATFORMS = [
     PLATFORM_BINARY_SENSOR,
     PLATFORM_SENSOR,
     PLATFORM_BUTTON,
+    PLATFORM_EVENT,
 ]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 

@@ -1417,6 +1417,7 @@ class JablotronMessage:
     TYPE_STATE_DETAIL = "StateDetail"
     TYPE_KEYPRESS = "KeyPress"
     TYPE_BEEP = "Beep"
+    TYPE_KEYPAD_CONTACT = "KeypadContact"  # the contact on the IN input of a JA-80E keypad opened
     TYPE_PING = "Ping"  # regular messages that have no clear meaning (perhaps yet)
     TYPE_SAVING = "Saving"
     TYPE_CONFIRM = "Confirm"
@@ -1440,7 +1441,7 @@ class JablotronMessage:
         0xB7: TYPE_BEEP,  # beep on set/unset (for all but setting AB)
         0xB8: TYPE_BEEP,  # on setup
         0xBA: TYPE_PING,
-        0xC5: TYPE_PING,  # seen once or twice, ~0-2 s before a delay-zone alarm; meaning unknown
+        0xC5: TYPE_KEYPAD_CONTACT,  # nothing is sent when it closes
         0xC6: TYPE_PING,
         0xE7: TYPE_EVENT,
         0xEC: TYPE_SAVING,
@@ -1509,6 +1510,7 @@ class JablotronMessage:
             if main_type in [
                 JablotronMessage.TYPE_BEEP,
                 JablotronMessage.TYPE_KEYPRESS,
+                JablotronMessage.TYPE_KEYPAD_CONTACT,
                 JablotronMessage.TYPE_PING,
             ]:
                 return 2
@@ -1749,6 +1751,16 @@ class JablotronButton(JablotronCommon):
     pass
 
 
+class JablotronKeypadContact(JablotronCommon):
+    """Contact on the IN input of a wired keypad. The panel tells neither which keypad nor when it closes."""
+
+    openings = 0
+
+    async def opened(self) -> None:
+        self.openings += 1
+        await self.publish_updates()
+
+
 class JablotronLed(JablotronCommon):
     pass
 
@@ -1903,6 +1915,10 @@ class JA80CentralUnit(object):
         self._query.name = f"{CENTRAL_UNIT_MODEL} Query Button"
         self._query.type = "button"
 
+        self._keypad_contact = JablotronKeypadContact(1)
+        self._keypad_contact.name = f"{CENTRAL_UNIT_MODEL} Keypad door contact"
+        self._keypad_contact.type = "keypad contact"
+
         # #151 read-only: the panel's own clock (day/month/hour/minute) as reported
         # in event records, plus its drift vs HA time at that event. Both update ONLY
         # when an event arrives (arm/disarm/alarm/...), not continuously. None until
@@ -2018,6 +2034,7 @@ class JA80CentralUnit(object):
             self._statustext,
             self._alert,
             self._query,
+            self._keypad_contact,
             self._rf_level,
         ]
         objects = {id(obj): obj for obj in candidates if obj is not None}
@@ -2212,6 +2229,10 @@ class JA80CentralUnit(object):
     @property
     def query(self) -> JablotronButton:
         return self._query
+
+    @property
+    def keypad_contact(self) -> JablotronKeypadContact:
+        return self._keypad_contact
 
     @property
     def panel_time(self) -> JablotronSensor:
@@ -3427,9 +3448,11 @@ class JA80CentralUnit(object):
             # A0 "received"?
             # A1 correct?
             pass
+        elif message_type == JablotronMessage.TYPE_KEYPAD_CONTACT:
+            LOGGER.debug("Keypad contact opened")
+            await self._keypad_contact.opened()
         elif message_type == JablotronMessage.TYPE_PING:
             LOGGER.debug("Ping Message: " + hex(data[0]))
-            pass
 
     def __str__(self) -> str:
         s = f"System status={self.system_status},rf={self.rf_level.value}, system mode={self._mode}\n"

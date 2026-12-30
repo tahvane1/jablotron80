@@ -74,6 +74,15 @@ Each sensor has additional state attributes depending in jablotron configuration
 
 <img src="examples/integration_example_sensor.png" alt="Example sensor" width="200"/>
 
+#### Door contact on a JA-80E keypad
+
+A contact wired to the `IN` input of a JA-80E keypad is available as the event entity **Keypad door contact**. It is
+disabled by default; enable it in the entity settings. It fires `opened` each time the contact opens, also when the
+chime is switched off in the keypad's own menu, so it can start an automation such as a chime on a speaker.
+
+The keypad reports only the moment of opening. Home Assistant therefore cannot show whether the door is still open,
+and several keypads cannot be told apart.
+
 #### Example control panel
 
 Example of a configuration in lovelace which attempts to reproduce the Jablotron panel on top of the standard home assistant alarm panel:

@@ -107,6 +107,7 @@ def _install_homeassistant_stubs() -> None:
     ha_comp_binary = _platform_module("binary_sensor", "binary_sensor")
     ha_comp_sensor = _platform_module("sensor", "sensor")
     ha_comp_button = _platform_module("button", "button")
+    ha_comp_event = _platform_module("event", "event")
 
     # homeassistant.util.dt: the tests run in one fixed time zone
     ha_util = types.ModuleType("homeassistant.util")
@@ -185,6 +186,7 @@ def _install_homeassistant_stubs() -> None:
     sys.modules["homeassistant.components.binary_sensor"] = ha_comp_binary
     sys.modules["homeassistant.components.sensor"] = ha_comp_sensor
     sys.modules["homeassistant.components.button"] = ha_comp_button
+    sys.modules["homeassistant.components.event"] = ha_comp_event
     sys.modules["homeassistant.helpers"] = ha_helpers
     sys.modules["homeassistant.helpers.device_registry"] = ha_dr
     sys.modules["homeassistant.helpers.config_validation"] = ha_cv
