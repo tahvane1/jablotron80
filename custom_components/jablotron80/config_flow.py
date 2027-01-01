@@ -1,6 +1,7 @@
 import logging
 import traceback
 import asyncio
+import re
 import voluptuous as vol
 from collections import OrderedDict
 from typing import Any, Dict, Optional, List
@@ -15,6 +16,7 @@ from .jablotron import (
     JablotronDevice,
     JablotronCode,
 )
+from .errors import PanelReadError
 from .const import (
     CONFIGURATION_CODE_MODE,
     CODE_MODE_COMMON,
@@ -83,7 +85,9 @@ class Jablotron80ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         # `validate_input` above.
         errors = {}
         cables_by_names = {value: key for key, value in CABLE_MODELS.items()}
-        if user_input is not None:
+        if user_input is not None and not re.fullmatch("[0-9]{4}", user_input[CONFIGURATION_PASSWORD]):
+            errors[CONFIGURATION_PASSWORD] = "invalid_code"
+        elif user_input is not None:
 
             # try:
             unique_id = user_input[CONFIGURATION_SERIAL_PORT]
@@ -102,7 +106,10 @@ class Jablotron80ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 LOGGER.error("No status received from the control panel")
                 return self.async_abort(reason="cannot_connect")
             try:
-                result = await cu.read_settings()
+                await cu.read_settings()
+            except PanelReadError as ex:
+                LOGGER.error(f"Could not read settings: {ex}")
+                return self.async_abort(reason=ex.reason)
             finally:
                 await cu.shutdown()
             self._config[CONFIGURATION_CENTRAL_SETTINGS] = {
@@ -110,19 +117,13 @@ class Jablotron80ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 DEVICE_CONFIGURATION_SYSTEM_MODE: cu.mode,
             }
 
-            if result:
-                self._devices = cu.devices
-                self._codes = cu.codes
-                if result and user_input[CONFIGURATION_NUMBER_OF_WIRED_DEVICES] == 0:
-                    if len(self._codes) == 0:
-                        return self.async_create_entry(title=NAME, data=self._config)
-                    return await self.async_step_codes()
-                else:
-                    return await self.async_step_devices()
-            else:
-                errors["base"] = "settings_unavailable"
-                LOGGER.error("Could not read settings!")
-                return self.async_abort(reason="settings_unavailable")
+            self._devices = cu.devices
+            self._codes = cu.codes
+            if user_input[CONFIGURATION_NUMBER_OF_WIRED_DEVICES] == 0:
+                if len(self._codes) == 0:
+                    return self.async_create_entry(title=NAME, data=self._config)
+                return await self.async_step_codes()
+            return await self.async_step_devices()
             # except AbortFlow as ex:
             #    return self.async_abort(reason=ex.reason)
             # except Exception as ex:

@@ -175,9 +175,14 @@
 			}
 		},
 		"error": {
+			"invalid_code": "The master code has exactly four digits.",
 			"settings_unavailable": "Could not read settings! Is system disarmed?"
 		},
 		"abort": {
+			"not_disarmed": "The alarm is set or active. Disarm the whole system first, then try again.",
+			"master_code_refused": "The panel refused the master code. Check it on the keypad first: with the system disarmed, enter *0 and the code, then press # to leave. Do not try many codes: after 10 wrong ones in a row the panel starts a tamper alarm.",
+			"service_code": "This is the service code. Enter the master code instead.",
+			"keys_not_answered": "The panel did not answer every key, so the code was not entered completely. Try again.",
 			"cannot_connect": "No data from the control panel. Check the port, the cable and the cable model.",
 			"already_configured": "Jablotron is already configured",
 			"settings_unavailable":  "Could not read settings! Is system disarmed?"

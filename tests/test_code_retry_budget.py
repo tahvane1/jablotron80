@@ -185,7 +185,7 @@ def _run_with_completion(loop, conn, command, completion_arrives: bool) -> int:
 
 
 def _elevated_mode_command() -> JablotronCommand:
-    """Shape of ``enter_elevated_mode``: "*0" + master code, WITH a completion
+    """Shape of the old mode entry: "*0" + master code, WITH a completion
     handshake. The one code-carrying command that waits for a completion prefix."""
     return JablotronCommand(
         name="key sequence *HIDDEN*",

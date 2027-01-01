@@ -19,6 +19,22 @@ class ShouldNotHappen(JablotronException):
     """This should not happen."""
 
 
+class PanelReadError(JablotronException):
+    """Reading the panel's settings failed. ``reason`` is an abort reason of the config flow."""
+
+    REASONS = {
+        "not_disarmed": "The alarm is set or active.",
+        "master_code_refused": "The panel refused the master code.",
+        "service_code": "This is the service code, not the master code.",
+        "keys_not_answered": "The panel did not answer every key.",
+        "settings_unavailable": "The panel did not send its settings.",
+    }
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(self.REASONS[reason])
+
+
 # API clients translate these identifiers; messages are safe English fallbacks.
 CODE_ERROR_MESSAGES = {
     "storage_invalid": "Personal code storage is invalid.",
